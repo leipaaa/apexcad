@@ -87,7 +87,7 @@ export function createClipPlane(host: THREE.Object3D, renderer: Pick<THREE.WebGL
       const from = mesh.material!;
       if (!inner.has(from) && !never.has(from)) continue;
       let to = twins.find(t => t.from === from)?.to;
-      if (!to) { to = from.clone(); twins.push({ from, to }); cast.delete(from); cast.add(to); }
+      if (!to) { to = from.clone(); to.defines = from.defines && { ...from.defines }; twins.push({ from, to }); cast.delete(from); cast.add(to); }
       mesh.material = to; split.push({ mesh, from, to });
     }
     for (const mat of cast) cuts.push({ mat, casting: true, side: mat.side, single: mat.forceSinglePass });

@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "verify": "node --experimental-strip-types scripts/verifyEngines.ts",
-    "test": "node --experimental-strip-types src/sim/selfcheck.ts && node --experimental-strip-types src/sim/sharecheck.ts && node --experimental-strip-types src/audio/audiocheck.ts"
+    "test": "node --experimental-strip-types src/sim/selfcheck.ts && node --experimental-strip-types src/sim/sharecheck.ts && node --experimental-strip-types src/audio/audiocheck.ts && node --experimental-strip-types src/scene/framingcheck.ts"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.1",

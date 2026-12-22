@@ -106,6 +106,7 @@ export default function ControlDock(p: Props) {
           {!p.engine.rotary && toggle('valvetrain', p.engine.electric ? 'Reduction gears' : 'Cams and springs')}
           {toggle('piping', p.engine.electric ? 'Inverter and HV cables' : 'Intake, exhaust and turbos')}
           {toggle('stand', 'Stand and floor')}
+          {toggle('bloom', 'Bloom')}
         </div>
         <label className="field">
           <span>Block opacity <output className="num">{Math.round((p.view.mode === 'solid' ? 1 : p.view.block) * 100)}%</output></span>

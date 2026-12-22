@@ -10,7 +10,9 @@ import { beltAround, buildCastings, buildFan, type Dims } from './castings';
 import { buildPiping } from './piping';
 import { buildFluids, FLUID_COLORS, type FluidPath } from './fluids';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { castOpacity, createMaterials, dress, gasMaterial, STROKE_COLOR, type Materials } from './materials';
+import { CREASE, castOpacity, createMaterials, dress, gasMaterial, STROKE_COLOR, type Materials } from './materials';
+import { flashCalm } from './hdr';
+import { buildTestStand, isTransverse, type TestStand } from './testStand';
 import { tagClip, tagClipCore } from './clipPlane';
 import { tagExplode } from './explodedView';
 import { createFlowOverlay, hasPressureOil, planPiston } from './flowOverlay';
@@ -44,6 +46,8 @@ export interface EngineRig {
   setActive(i: number): void;
   dispose(): void;
   /** Exhaust metal that glows with heat, charge piping that tints with intake temperature, exhaust outlets for flames. */
+  /** The test stand; the viewport puts it in the scene, off the rocking engine. */
+  stand: TestStand;
   thermal?: { hot: THREE.MeshStandardMaterial[]; charge: THREE.MeshStandardMaterial[]; tips: THREE.Object3D[] };
 }
 
@@ -95,11 +99,11 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   const rows = Math.max(...e.rowOf) + 1;
   const zOf = (row: number) => (row - (rows - 1) / 2) * rowGap;
   const shellGroup = new THREE.Group(), edgeGroup = new THREE.Group(), valveGroup = new THREE.Group();
-  const gasGroup = new THREE.Group(), pipingGroup = new THREE.Group(), standGroup = new THREE.Group(), exteriorGroup = new THREE.Group();
+  const gasGroup = new THREE.Group(), pipingGroup = new THREE.Group(), exteriorGroup = new THREE.Group();
   engine.add(shellGroup, edgeGroup, gasGroup, pipingGroup, exteriorGroup);
   tagClipCore(shellGroup);
   for (const g of [exteriorGroup, pipingGroup]) tagClip(g, 'casting');
-  tagClip(edgeGroup, 'casting', mats.edge, mats.edgeActive); tagClip(standGroup, 'never');
+  tagClip(edgeGroup, 'casting', mats.edge, mats.edgeActive);
 
   // ---------- exploded view: the heads rise off the block with everything bolted to them, the crank and pan drop ----------
   const headLift = 2.6 * B, crankDrop = r + 1.4 * B, panDrop = r + 1.3 * B;
@@ -129,7 +133,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   const fly = new THREE.Mesh(slab(flyS, 0.09 * B), mats.steel);
   fly.position.z = zMax + flyZ;
   for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035 * B, 0.035 * B, 0.06 * B, 6).rotateX(Math.PI / 2), mats.rocker); bolt.position.set(Math.cos(a) * 0.2 * B, Math.sin(a) * 0.2 * B, 0.06 * B); fly.add(bolt); }
-  const tdcMark = new THREE.Mesh(new THREE.BoxGeometry(0.06 * B, 0.3 * B, 0.13 * B), mats.spark);
+  const tdcMark = new THREE.Mesh(new THREE.BoxGeometry(0.06 * B, 0.3 * B, 0.13 * B), mats.mark);
   tdcMark.position.set(0, r + 0.42 * B, zMax + flyZ);
   crank.add(fly, tdcMark);
   const pinGeo = new THREE.CylinderGeometry(0.25 * B, 0.25 * B, t * 1.08, 28).rotateX(Math.PI / 2);
@@ -173,9 +177,9 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   const linerBottom = L - r + ch - pistonH - 4;
   const linerLen = deck - linerBottom;
   const linerGeo = new THREE.CylinderGeometry(R * 1.08, R * 1.08, linerLen, 40, 1, true).translate(0, linerBottom + linerLen / 2, 0);
-  const linerEdgeGeo = new THREE.EdgesGeometry(new THREE.CylinderGeometry(R * 1.08, R * 1.08, linerLen, 12, 1, false).translate(0, linerBottom + linerLen / 2, 0));
+  const linerEdgeGeo = new THREE.EdgesGeometry(new THREE.CylinderGeometry(R * 1.08, R * 1.08, linerLen, 48, 1, false).translate(0, linerBottom + linerLen / 2, 0), CREASE);
   const headGeo = new THREE.BoxGeometry(headX, headH, Math.min(rowGap, B * 1.25) * 0.98).translate(0, deck + headH / 2, 0);
-  const headEdgeGeo = new THREE.EdgesGeometry(headGeo);
+  const headEdgeGeo = new THREE.EdgesGeometry(headGeo, CREASE);
   const gasGeo = new THREE.CylinderGeometry(R * 0.97, R * 0.97, 1, 32).translate(0, 0.5, 0);
   // pent-roof chamber: ridge along the crank, falling to the deck at the valves' outer edges
   const roofE = e.cam ? 0.205 * B + (e.cam.valveIn / 2) * Math.cos(e.cam.angleIn * DEG) : 0, roofH = e.cam && e.valvetrain === 'DOHC' ? roofE * Math.tan(e.cam.angleIn * DEG) : 0;
@@ -261,7 +265,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   const ccW = 2 * (r + 0.55 * B);
   const ccGeo = new THREE.BoxGeometry(ccW, ccW, zMax - zMin).translate(0, 0, (zMin + zMax) / 2);
   shellGroup.add(new THREE.Mesh(ccGeo, mats.shell));
-  edgeGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(ccGeo), mats.edge));
+  edgeGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(ccGeo, CREASE), mats.edge));
 
   // ---------- exterior: block casting, cam covers, coil packs, timing cover, oil pan, front accessory drive ----------
   const blockMat = dress(extMat('#' + cast.getHexString(), 0.08, 0.75, 0.5), 'sand', 1.4);
@@ -463,37 +467,16 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   const box = new THREE.Box3().setFromObject(engine);
   fluidGroup.add(fluids.group);                        // after measuring: its scattered dots would make every build a slightly different size
   const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
-  const floorY = box.min.y - size.y * 0.35;
-  const standMat = mats.stand;
-  const post = (x: number, z: number) => {
-    const h = (centre.y - floorY) * 0.9;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, h, 0.06), standMat);
-    m.position.set(x, floorY + h / 2, z); return m;
-  };
-  const baseW = Math.max(size.x, 1) * 0.9, baseL = Math.max(size.z, 1) * 1.1;
-  const base = new THREE.Mesh(new THREE.BoxGeometry(baseW, 0.05, baseL), standMat);
-  base.position.set(centre.x, floorY + 0.025, centre.z);
-  standGroup.add(base);
-  if (e.verticalShaft) standGroup.add(post(centre.x, box.min.z - 0.05), post(centre.x, box.max.z + 0.05));
-  else {
-    // engine stand: one upright behind the flywheel, with a crossbar and two arms bolted to the bellhousing flange
-    const z = -(zMax + flyZ + 0.75 * B) * MM, h = -floorY + 0.03, arm = flyR * 1.06 * MM, reach = (flyZ + 0.75 * B) * MM;
-    const bar = (w: number, hh: number, d: number, x: number, y: number, zz: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), standMat); m.position.set(x, y, zz); standGroup.add(m); };
-    bar(0.06, h, 0.06, 0, floorY + h / 2, z); bar(2 * arm + 0.04, 0.05, 0.05, 0, 0, z);
-    for (const s of [-1, 1]) bar(0.035, 0.035, reach, s * arm, 0, z + reach / 2);
-  }
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), mats.floor);
-  floor.position.set(centre.x, floorY + 0.001, centre.z);
-  floor.receiveShadow = true;
-  standGroup.add(floor);
-  const grid = new THREE.GridHelper(Math.max(size.x, size.z) * 4, 40, 0x2a2a2a, 0x181818);
-  grid.position.set(centre.x, floorY, centre.z);
-  standGroup.add(grid);
-  root.add(standGroup);
+  const cc = ccW0 / 2, flat = cyls.every(c => Math.abs(c.bankDeg) >= 80), wp = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(engine.matrixWorld);
+  // bolted to the sides of the crankcase, or under it where a flat engine's cylinders are in the way
+  const zAt = [zMin + 0.12 * (zMax - zMin), zMax - 0.12 * (zMax - zMin)];
+  const points = [-1, 1].flatMap(sd => (e.verticalShaft ? [-0.55 * cc, 0.55 * cc].map(y => wp(sd * cc * 0.9, y, zMin)) : zAt.map(z => wp(sd * cc * (flat ? 0.8 : 0.96), flat ? -cc : -0.35 * cc, z))));
+  const stand = buildTestStand({ engine, box, u: Math.max(0.55, B * MM), points, hoop: isTransverse(e.id) || e.verticalShaft ? undefined : { z: -(zMax + flyZ) * MM, r: flyR * 1.03 * MM } });
+  root.add(stand.brackets);
   // the floor makes room for what comes out underneath
-  const flat = cyls.every(c => Math.abs(c.bankDeg) >= 80), lowest = -(ccW0 / 2 + panH + panDrop + 0.4 * B) * MM;
-  if (!e.verticalShaft) tagExplode(standGroup, 'rotating', new THREE.Vector3(0, Math.min(0, lowest - floorY), 0), { leader: false });
-  if (flat) tagExplode(standGroup, 'induction', new THREE.Vector3(0, -1.4 * B * MM, 0), { leader: false });
+  const lowest = -(cc + panH + panDrop + 0.7 * B) * MM;
+  if (!e.verticalShaft) tagExplode(stand.group, 'rotating', new THREE.Vector3(0, Math.min(0, lowest - stand.floorY), 0), { leader: false });
+  if (flat) tagExplode(stand.group, 'induction', new THREE.Vector3(0, -1.4 * B * MM, 0), { leader: false });
   root.traverse(o => {
     const m = o as THREE.Mesh;
     if (m.isMesh && m.material instanceof THREE.MeshStandardMaterial && !m.material.transparent) { m.castShadow = !m.userData.small; m.receiveShadow = true; }
@@ -533,6 +516,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
     if (fan) fan.rotation.y = turned * DEG * 0.9;
     vt?.update(s);
     if (valveGroup.visible) drive?.update(s);
+    const flash = (0.35 + 0.65 * s.throttle) * (s.paused ? 1 : flashCalm(s.rpm, dt, s.timeScale));
     for (let ri = 0; ri < rigs.length; ri++) {
       const rig = rigs[ri], c = rig.geom;
       const a = pistonAlpha(th, c), phi = cyclePhase(th, c);
@@ -549,6 +533,9 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
       const st = strokeOf(phi), heat = chamberHeat(phi);
       tmpColor.copy(phi < 14 ? _flash : STROKE_COLOR[st]);
       if (st === 'power' && phi >= 14) tmpColor.lerp(_red, Math.min(1, phi / 180));
+      // the burn is brighter than white at its peak: it blooms through the translucent castings, and a knocking cylinder flares blue-white
+      if (st === 'power') tmpColor.multiplyScalar(1 + 6 * heat * heat * flash);
+      if (s.knock > 0.05 && phi < 60 && !e.diesel) tmpColor.lerp(_knock, Math.min(1, s.knock * 1.5) * (1 - phi / 60) * flash);
       if (st === 'compression') tmpColor.lerp(_amberHot, heat);
       rig.gasMat.color.copy(tmpColor);
       rig.gasMat.opacity = st === 'power' ? 0.25 + 0.6 * heat : st === 'intake' ? 0.28 : st === 'compression' ? 0.25 + 0.3 * heat : 0.22;
@@ -579,7 +566,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
     fluidGroup.visible = v.fluids && v.mode !== 'solid' && (v.mode !== 'xray' || v.block < 0.9); // internal passages: shown when you can see inside
     valveGroup.visible = v.valvetrain;
     pipingGroup.visible = v.piping;
-    standGroup.visible = v.stand;
+    stand.setVisible(v.stand);
   };
 
   const setActive = (i: number) => {
@@ -601,15 +588,16 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   };
 
   const dispose = () => {
-    freeTree(root);
+    freeTree(root); stand.dispose();
     for (const m of allMats()) m.dispose();
     fluids.dispose(); overlay.dispose(); for (const b of belts) b.tex.dispose();
   };
 
-  return { root, pickables, size, centre, cylinderWorld, camView, update, inspect, setView, setActive, dispose,
+  return { root, stand, pickables, size, centre, cylinderWorld, camView, update, inspect, setView, setActive, dispose,
     thermal: { hot: [mats.pipeHot, mats.turbo, ...pipes.hot], charge: [mats.pipeCharge], tips: pipes.tips } };
 }
 
+const _knock = new THREE.Color(5, 7, 12);
 const _flash = new THREE.Color('#FFF4E0');
 const _red = new THREE.Color('#EF4444');
 const _amberHot = new THREE.Color('#FFB020');

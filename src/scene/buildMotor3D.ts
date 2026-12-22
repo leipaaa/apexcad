@@ -9,7 +9,9 @@ import { tagClip, tagClipCore } from './clipPlane';
 import { tagExplode } from './explodedView';
 import { createFlowOverlay, planMotor } from './flowOverlay';
 import { MM } from './buildEngine3D';
+import { glow as glowing } from './hdr';
 import { castOpacity } from './materials';
+import { buildTestStand } from './testStand';
 import { meshPhase, ringGearShape, slab, toothedShape, twoStage, freeTree } from './shapes';
 
 const Ro = 110, Rb = 72, Rr = 71;                                       // stator outside / bore, rotor radius, mm
@@ -75,7 +77,7 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
   const magN = std('#c0262d', 0.35, 0.4), magS = std('#6b6d70', 0.35, 0.6), hv = std('#ff7a1a', 0.45, 0.2), carbon = std('#17181a', 0.85, 0.05);
   const gearMat = std('#b5b6b2', 0.3, 0.9), alloy = std('#b9bab6', 0.35, 0.8);
   // DC excitation: the rotor copper and its supply light up with the field current
-  const fieldMat = std('#b87333', 0.3, 0.85, { emissive: new THREE.Color('#FF9A2E'), emissiveIntensity: 0 });
+  const fieldMat = glowing(std('#b87333', 0.3, 0.85, { emissive: new THREE.Color('#FF9A2E'), emissiveIntensity: 0 }));
   const brakeMat = std('#6b2320', 0.5, 0.3, { emissive: new THREE.Color('#E5322D'), emissiveIntensity: 0 }), clutchMat = std('#1f5a43', 0.5, 0.3, { emissive: new THREE.Color('#34D399'), emissiveIntensity: 0 });
   const phaseSets: THREE.MeshStandardMaterial[][] = [];
 
@@ -204,7 +206,7 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
         const I = phaseCurrents(e, { theta: t.rotor / DEG, torqueNm: s.torqueNm });
         for (let k = 0; k < 3; k++) phaseMats[k].emissiveIntensity = 0.15 + 2.2 * Math.abs(I[k]);
         for (const q of conductors) q.mesh.scale.x = 0.75 + 0.35 * Math.max(0, q.sign * I[q.phase]);
-        field = s.exc; fieldMat.emissiveIntensity = glow ? 1.9 * field : 0;
+        field = s.exc; fieldMat.emissiveIntensity = glow ? field * (1.6 + 4 * Math.min(1, Math.abs(s.torqueNm) / e.peakNm)) : 0;
       },
     };
   };
@@ -220,22 +222,17 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
   }
   unit.add(...units.map(u => u.group));
 
-  // ---- floor + grid ----
-  const standGroup = new THREE.Group();
+  // ---- test stand ----
   root.updateMatrixWorld(true);
   const bounds = new THREE.Box3().setFromObject(unit);
   const size = bounds.getSize(new THREE.Vector3()), centre = bounds.getCenter(new THREE.Vector3());
-  const floorY = bounds.min.y - size.y * 0.25;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.5 }));
-  own.push(floor.material as THREE.Material);
-  floor.position.set(centre.x, floorY, centre.z); floor.receiveShadow = true;
-  const grid = new THREE.GridHelper(Math.max(size.x, size.z) * 4, 40, 0x2a2a2a, 0x181818); grid.position.set(centre.x, floorY, centre.z);
-  const base = new THREE.Mesh(new THREE.BoxGeometry(size.x * 0.8, 0.05, size.z * 0.7), std('#19191b', 0.85, 0.25));
-  base.position.set(centre.x, floorY + 0.025, centre.z);
-  standGroup.add(floor, grid, base);
-  root.add(standGroup); tagClip(standGroup, 'never');
+  // cradled by the stator housing: outer flank of the first and last unit
+  const halfZ = Math.min(...units.map((_, i) => ((i ? m.front! : m.rear)?.stackMm ?? 140) / 2 + 20)), farX = units[units.length - 1].group.position.x;
+  const points = [-1, 1].flatMap(sd => [-halfZ, halfZ].map(z => new THREE.Vector3((sd > 0 ? farX : 0) + sd * 116, -55, z).applyMatrix4(unit.matrixWorld)));
+  const stand = buildTestStand({ engine: unit, box: bounds, u: 0.85, points });
+  root.add(stand.brackets);
   const overlay = createFlowOverlay(unit, planMotor(units.map((u, i) => ({ x: u.group.position.x, stackMm: (i ? m.front! : m.rear)?.stackMm ?? 140, jacketR: 119, inverterY: u.inverter.y }))), e, 90);
-  root.traverse(o2 => { const mesh = o2 as THREE.Mesh; if (mesh.isMesh && !(mesh.material as THREE.Material).transparent && mesh !== floor) { mesh.castShadow = true; mesh.receiveShadow = true; } });
+  root.traverse(o2 => { const mesh = o2 as THREE.Mesh; if (mesh.isMesh && !(mesh.material as THREE.Material).transparent) { mesh.castShadow = true; mesh.receiveShadow = true; } });
 
   // rotor, carrier and ring angles are integrated: during a shift their ratios slide
   const turn = { rotor: 0, carrier: 0, ring: 0 }, front = { rotor: 0, carrier: 0, ring: 0 };
@@ -256,11 +253,11 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
     glow = v.gas;
     for (const set of phaseSets) set.forEach((pm, k) => pm.emissive.set(v.gas ? PHASE_UVW[k] : '#000000'));
     for (const u of units) { u.shell.visible = v.mode !== 'open'; u.gears.visible = v.valvetrain; u.piping.visible = v.piping; }
-    standGroup.visible = v.stand;
+    stand.setVisible(v.stand);
   };
   const at = (p: THREE.Vector3) => p.clone().applyMatrix4(unit.matrixWorld);
   return {
-    root, pickables: [], size, centre,
+    root, stand, pickables: [], size, centre,
     cylinderWorld: (_i, outV) => outV.set(0, 0, 0).applyMatrix4(unit.matrixWorld),
     // close-up of the planetary set, or of the slip rings
     camView: rear.planetary ? () => ({ target: at(rear.planetary!), pos: at(new THREE.Vector3(-150, 130, rear.planetary!.z + 330)) })
@@ -268,7 +265,7 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
     update, inspect: overlay.update, setView, setActive: () => {},
     dispose: () => {
       overlay.dispose();
-      freeTree(root);
+      freeTree(root); stand.dispose();
       for (const mt of own) mt.dispose();
     },
   };

@@ -245,6 +245,7 @@ export interface ViewOptions {
   piping: boolean;
   stand: boolean;
   mountFlex: boolean;
+  bloom: boolean;
   /** Casting opacity 0 (invisible) .. 1 (solid) in the X-ray view. */
   block: number;
 }

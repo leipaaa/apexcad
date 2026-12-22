@@ -10,6 +10,8 @@ import { tagExplode } from './explodedView';
 import { createFlowOverlay, planRotary } from './flowOverlay';
 import { MM, tipAt } from './buildEngine3D';
 import { Bin } from './castings';
+import { flashCalm, glow } from './hdr';
+import { buildTestStand } from './testStand';
 import { castOpacity, dress, STROKE_COLOR } from './materials';
 import type { PipeInfo } from './piping';
 import { part, turboAssembly } from './parts';
@@ -124,7 +126,7 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   for (let k = 0; k < n; k++) {
     const set: THREE.Mesh[] = [];
     for (const f of plugXs(g)) {
-      const pl = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 70, 12), plugGlow.clone()); own.push(pl.material as THREE.Material);
+      const pl = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 70, 12), glow(plugGlow.clone())); own.push(pl.material as THREE.Material);
       pl.position.set(f * R, outH + 20, zOf(k)); shell.add(pl); set.push(pl);
       const boot = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 40, 12), dark); boot.position.set(f * R, outH + 66, zOf(k)); shell.add(boot);
     }
@@ -168,7 +170,7 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
       const ring = new THREE.Mesh(new THREE.TorusGeometry(29, 3.5, 8, 32).rotateY(Math.PI / 2), steel); ring.position.set(x0 + 58, y0, z); slide.add(ring);
     }
     const rail = new THREE.Mesh(new RoundedBoxGeometry(9, 12, stack, 2, 3), dark); rail.position.set(x0 + 60, y0 + 34, 0); slide.add(rail);
-    sec.add(slide);
+    slide.position.x = TRAVEL; sec.add(slide);       // out, as at idle: the camera frames it that way
     put(new RoundedBoxGeometry(70, 30, 34, 3, 6), dark, V(x0 + 18, y0 + 36, 0));                                        // actuator that drives the rail
     put(new THREE.CylinderGeometry(5, 5, 150, 12).rotateZ(-Math.PI / 2), steel, V(x0 + 80, y0 + 34, 0));
   } else {
@@ -223,24 +225,21 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
     tube([C0.clone().add(V(0, 0, -122)), C0.clone().add(V(-8, -4, -190)), end.clone().add(V(0, 0, 90)), end], 33, down, 'b'); tipAt(sec, end, tips);
   }
 
-  // floor + grid
-  const standGroup = new THREE.Group();
+  // test stand
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(unit);
   const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
-  const floorY = box.min.y - size.y * 0.15;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.5 }));
-  own.push(floor.material as THREE.Material);
-  floor.position.set(centre.x, floorY, centre.z); floor.receiveShadow = true;
-  const grid = new THREE.GridHelper(Math.max(size.x, size.z) * 4, 40, 0x2a2a2a, 0x181818); grid.position.set(centre.x, floorY, centre.z);
-  standGroup.add(floor, grid); root.add(standGroup);
+  // bolted to the lower flanks of the end housings (local −x is down, y runs across)
+  const points = [-1, 1].flatMap(sd => [-0.36, 0.36].map(z => V(-outW * 0.55, sd * outH, z * stack).applyMatrix4(unit.matrixWorld)));
+  const stand = buildTestStand({ engine: unit, box, u: 0.85, points, hoop: { z: (-span / 2 + 30) * MM, r: R * 0.99 * MM } });
+  root.add(stand.brackets);
 
   // ---------- inspection tools: the shaft drops out below, the rotors rise clear of whatever sits on top (local +x is up) ----------
   const shaftDrop = outW + R + 30, panDrop = shaftDrop + R + 40 - outW, rise = (racing ? outW : plenumX + 50) + R + E + 20;
   tagExplode(shaft, 'rotating', V(-shaftDrop, 0, 0)); tagExplode(panGroup, 'rotating', V(-panDrop, 0, 0));
   for (const r of rotors) tagExplode(r, 'rotating', V(rise, 0, 0));
-  tagExplode(standGroup, 'rotating', V(0, Math.min(0, -(outW + 90 + panDrop) * MM - floorY), 0), { leader: false });
-  tagClipCore(shell); tagClip(piping, 'casting'); tagClip(standGroup, 'never');
+  tagExplode(stand.group, 'rotating', V(0, Math.min(0, -(outW + 90 + panDrop) * MM - 0.25 - stand.floorY), 0), { leader: false });
+  tagClipCore(shell); tagClip(piping, 'casting');
   const overlay = createFlowOverlay(unit, planRotary({ g, rotors: n, pitch, zOf, shaft, outW, outH, frontZ: span / 2 - 23 }), e, 90);
   let gasOn = true;
   const inspect = (s: SimState, o: InspectOptions, dt: number) => {
@@ -254,12 +253,13 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   const faces = [0, 1, 2].map(i => Array.from({ length: CH }, (_, j) => { const [x, y] = flankPoint(g, p0, i, j / (CH - 1)); return [x - p0.cx, y - p0.cy]; }));
   const poses = rotors.map((_, k) => rotorPose(g, rotorShaft(g, 0, k)));
   const update = (s: SimState, dt: number) => {
+    const flash = s.paused ? 1 : flashCalm(s.rpm, dt, s.timeScale);
     for (let k = 0; k < n; k++) {
       const pose = poses[k] = rotorPose(g, rotorShaft(g, s.theta, k));
       rotors[k].position.x = pose.cx; rotors[k].position.y = pose.cy; rotors[k].rotation.z = pose.a;
       // plug flash for the 25° after this rotor's compression TDC
       const since = sinceFire(g, s.theta, k);
-      for (const pl of plugs[k]) (pl.material as THREE.MeshStandardMaterial).emissiveIntensity = s.running && s.rpm > 50 && since < 25 ? 3 * (1 - since / 25) : 0;
+      for (const pl of plugs[k]) (pl.material as THREE.MeshStandardMaterial).emissiveIntensity = s.running && s.rpm > 50 && since < 25 ? 9 * (1 - since / 25) * flash : 0;
     }
     shaft.rotation.z = rotorShaft(g, s.theta, 0) * D;
     if (racing) { ext += (trumpetExt(s.rpm) - ext) * Math.min(1, dt * (s.paused ? 0 : 7)); slide.position.x = TRAVEL * ext; }
@@ -273,7 +273,8 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
         pos[o] = h[0]; pos[o + 1] = h[1]; pos[o + 3] = pose.cx + f[0] * ca - f[1] * sa; pos[o + 4] = pose.cy + f[0] * sa + f[1] * ca;
       }
       c.geo.attributes.position.needsUpdate = true;
-      c.mat.color.copy(STROKE_COLOR[faceStroke(pose, c.i).stroke]);
+      const { stroke } = faceStroke(pose, c.i), burn = stroke === 'power' && s.running ? Math.max(0, 1 - sinceFire(g, s.theta, c.k) / 120) : 0;
+      c.mat.color.copy(STROKE_COLOR[stroke]).multiplyScalar(1 + 8 * burn * burn * flash * (0.35 + 0.65 * s.throttle));
     }
     const sim = s.paused ? 0 : s.timeScale;
     const target = s.rpm < 50 ? 0 : 6 + 70 * s.boostBar + 30 * (s.rpm / e.redline);
@@ -289,16 +290,16 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
     for (const m of own) if (m instanceof THREE.MeshStandardMaterial) m.wireframe = v.mode === 'wire';
     gasOn = v.gas;
     piping.visible = v.piping;
-    standGroup.visible = v.stand;
+    stand.setVisible(v.stand);
   };
   return {
-    root, pickables: [], size, centre,
+    root, stand, pickables: [], size, centre,
     cylinderWorld: (i, out) => out.set(0, 0, zOf(Math.min(i, n - 1))).applyMatrix4(unit.matrixWorld),
     update, inspect, setView, setActive: () => {},
     thermal: { hot: [hot, down], charge: [comp], tips },
     dispose: () => {
       overlay.dispose();
-      freeTree(root);
+      freeTree(root); stand.dispose();
       for (const m of own) m.dispose();
     },
   };

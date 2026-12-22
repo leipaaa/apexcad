@@ -23,7 +23,7 @@ export function createMaterials() {
     guide: new THREE.MeshStandardMaterial({ color: 0x3a3328, metalness: 0.1, roughness: 0.6 }),
     shell: new THREE.MeshStandardMaterial({ color: 0x262626, metalness: 0.3, roughness: 0.7, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide }),
     head: new THREE.MeshStandardMaterial({ color: 0x2b2b2b, metalness: 0.3, roughness: 0.7, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide }),
-    edge: new THREE.LineBasicMaterial({ color: 0x4d4d4d, transparent: true, opacity: 0.75 }),
+    edge: new THREE.LineBasicMaterial({ color: 0x64707e, transparent: true, opacity: 0.5 }),
     edgeActive: new THREE.LineBasicMaterial({ color: 0xe5322d }),
     turbo: new THREE.MeshStandardMaterial({ color: 0x9b6b3c, metalness: 0.8, roughness: 0.4 }),
     compressor: new THREE.MeshStandardMaterial({ color: 0xd8d8d8, metalness: 0.9, roughness: 0.2 }),
@@ -31,13 +31,15 @@ export function createMaterials() {
     pipeCold: new THREE.MeshStandardMaterial({ color: 0x737373, metalness: 0.55, roughness: 0.45 }),
     pipeCharge: new THREE.MeshStandardMaterial({ color: 0xcccccc, metalness: 0.9, roughness: 0.22 }),
     filter: new THREE.MeshStandardMaterial({ color: 0x2a2a2a, metalness: 0.1, roughness: 0.9 }),
-    stand: new THREE.MeshStandardMaterial({ color: 0x19191b, metalness: 0.25, roughness: 0.85 }),
-    floor: new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.5 }),
-    spark: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    mark: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    spark: new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 6, 12), toneMapped: false }),   // plasma: far above white, so it blooms
   };
   return m;
 }
 export type Materials = ReturnType<typeof createMaterials>;
+
+/** Smallest angle between two faces that counts as an edge of a casting, degrees: keeps outlines, drops facets. */
+export const CREASE = 28;
 
 /** Chamber gas / port flow materials are per-cylinder because their colour changes with that cylinder's stroke. */
 export const gasMaterial = () =>

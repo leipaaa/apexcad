@@ -45,10 +45,10 @@ export function createExplodedView(host: THREE.Object3D) {
     applied = false;
   };
 
-  /** Take over a freshly built engine (already parented to the host), or null to let go of the current one. */
-  const bind = (root: THREE.Object3D | null) => {
+  /** Take over a freshly built engine (already parented to the host), plus anything that moves along with it; null lets go of the current one. */
+  const bind = (...roots: (THREE.Object3D | null)[]) => {
     restore(); items = [];
-    if (root) {
+    for (const root of roots) if (root) {
       root.updateWorldMatrix(true, true);
       const box = new THREE.Box3(), inv = new THREE.Matrix4(), axes = new THREE.Matrix3();
       root.traverse(o => {

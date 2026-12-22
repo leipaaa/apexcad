@@ -7,19 +7,28 @@ import type { InspectOptions } from '../types/inspect';
 import { buildEngine3D, type EngineRig } from './buildEngine3D';
 import { buildMotor3D } from './buildMotor3D';
 import { buildRotary3D } from './buildRotary3D';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { createClipPlane } from './clipPlane';
 import { createExplodedView } from './explodedView';
+import { CameraMove, frame } from './framing';
+import { BLOOM_FROM, glow } from './hdr';
 import { loadParts } from './parts';
 import { onFrame } from '../sim/bus';
 import { newMount, stepMount } from '../sim/mounts';
 
 // exhaust metal colour by temperature: dark steel → dull cherry → orange → yellow-orange
-const GLOW: [number, THREE.Color][] = [[450, new THREE.Color(0x000000)], [600, new THREE.Color(0x4a0800)], [780, new THREE.Color(0xb83200)], [920, new THREE.Color(0xff8a1a)]];
+const GLOW: [number, THREE.Color][] = [[450, new THREE.Color(0x000000)], [600, new THREE.Color(0x4a0800)], [780, new THREE.Color(0xb83200)], [920, new THREE.Color(0xff5a0a)]];
 const glowAt = (t: number, out: THREE.Color) => {
   if (t <= GLOW[0][0]) return out.copy(GLOW[0][1]);
   for (let i = 1; i < GLOW.length; i++) if (t <= GLOW[i][0]) return out.copy(GLOW[i - 1][1]).lerp(GLOW[i][1], (t - GLOW[i - 1][0]) / (GLOW[i][0] - GLOW[i - 1][0]));
   return out.copy(GLOW[GLOW.length - 1][1]);
 };
+/** Metal gives off light steeply with heat: a dull cherry header does not bloom, an orange one does. */
+const glowGain = (t: number) => 1 + 2.6 * THREE.MathUtils.smoothstep(t, 640, 900);
+const BACKDROP = 0x0a0d12;
 const COOL = new THREE.Color(0xa9cdd1), WARM = new THREE.Color(0xd99a52), tmpC = new THREE.Color(), tmpV = new THREE.Vector3();
 
 /** Soft radial dot for flame and soot sprites. */
@@ -43,7 +52,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; controls: OrbitControls;
-    rig?: EngineRig; fly?: { pos: THREE.Vector3; target: THREE.Vector3 };
+    rig?: EngineRig; fly?: CameraMove; stage: THREE.Group;
     explode: ReturnType<typeof createExplodedView>; clip: ReturnType<typeof createClipPlane>;
     mount: THREE.Group; fx: THREE.Group; flames: THREE.Sprite[]; soot: THREE.Sprite[];
   } | null>(null);
@@ -55,49 +64,73 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
   // renderer / scene lifecycle
   useEffect(() => {
     const el = host.current!;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.1;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     // studio reflections: machined metal needs something to reflect or it reads as flat plastic
     const pmrem = new THREE.PMREMGenerator(renderer);
     const room = new RoomEnvironment(), envTex = pmrem.fromScene(room, 0.04).texture; room.dispose();
     scene.environment = envTex;
-    scene.environmentIntensity = 0.55;
-    const fog = scene.fog = new THREE.Fog(0x080808, 14, 34);
+    scene.environmentIntensity = 0.7;
+    const fog = scene.fog = new THREE.Fog(BACKDROP, 14, 34);
+    // drawn by a shader, so it is tone mapped the same with and without post-processing
+    const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, uniforms: { base: { value: new THREE.Color(BACKDROP) } },
+      vertexShader: 'varying vec2 vP; void main() { vP = position.xy; gl_Position = vec4( position.xy, 1.0, 1.0 ); }',
+      fragmentShader: `varying vec2 vP; uniform vec3 base;
+        void main() {
+          float r = length( vP * vec2( 0.75, 0.9 ) - vec2( 0.0, 0.1 ) );
+          gl_FragColor = vec4( base * mix( 3.4, 0.9, smoothstep( 0.0, 1.15, r ) ), 1.0 );
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    }));
+    backdrop.frustumCulled = false; backdrop.renderOrder = -1000; scene.add(backdrop);
     const cam = new THREE.PerspectiveCamera(38, 1, 0.05, 200);
     cam.position.set(6, 4, 7);
     const controls = new OrbitControls(cam, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x0a0d12, 0.5));
-    const key = new THREE.DirectionalLight(0xffffff, 2.6); key.position.set(4, 9, 5);
+    controls.addEventListener('start', () => { if (ctx.current) ctx.current.fly = undefined; });   // the user takes over
+    scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x141210, 0.35));
+    const key = new THREE.DirectionalLight(0xe6efff, 2.6); key.position.set(4, 9, 5);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.bias = -0.0004;
     key.shadow.normalBias = 0.02;
     Object.assign(key.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5, near: 1, far: 30 });
-    const rim = new THREE.DirectionalLight(0xfff1e0, 0.9); rim.position.set(-6, 3, -5);
-    const fill = new THREE.DirectionalLight(0xffd6a8, 0.6); fill.position.set(-3, -4, 6);
+    // slate-blue rim from behind parts dark castings from the backdrop; a dim warm bounce keeps the pan and crank readable from below
+    const rim = new THREE.DirectionalLight(0x6f9bd6, 2.2); rim.position.set(-6, 4, -6);
+    const fill = new THREE.DirectionalLight(0xffd6a8, 0.55); fill.position.set(-2, -6, 4);
     scene.add(key, rim, fill);
     // elastic engine mounts: the whole engine (and its pick targets) hangs from this group
-    const mount = new THREE.Group(), fx = new THREE.Group();
-    scene.add(mount, fx);
-    const flameMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(255,244,224,1)', 'rgba(255,107,26,0)'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+    const mount = new THREE.Group(), fx = new THREE.Group(), stage = new THREE.Group();     // stage: the stand, which stays put
+    scene.add(mount, fx, stage);
+    const flameMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(255,244,224,1)', 'rgba(255,107,26,0)'), color: new THREE.Color(3.5, 2.2, 1.3), toneMapped: false, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
     const sootMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(18,18,18,0.9)', 'rgba(18,18,18,0)'), depthWrite: false, transparent: true });
     const explode = createExplodedView(mount), clip = createClipPlane(mount, renderer, [explode.materials[0]], [explode.materials[1]]);
-    ctx.current = { renderer, scene, cam, controls, explode, clip, mount, fx, flames: [], soot: [] };
+    ctx.current = { renderer, scene, cam, controls, explode, clip, mount, fx, stage, flames: [], soot: [] };
     const mnt = newMount();
+
+    // scene in linear HDR with 4× MSAA → bloom on what glows → tone mapping. Without bloom the scene goes straight to the canvas.
+    const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
+    composer.setPixelRatio(renderer.getPixelRatio());
+    const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.35, 0.25, BLOOM_FROM);
+    composer.addPass(new RenderPass(scene, cam)); composer.addPass(bloom); composer.addPass(new OutputPass());
+    const draw = () => { if (liveRef.current.view.bloom) composer.render(); else renderer.render(scene, cam); };
 
     const ro = new ResizeObserver(() => {
       const w = el.clientWidth, h = el.clientHeight;
-      renderer.setSize(w, h, false);
+      if (!w || !h) return;                            // a hidden panel: keep the last buffers
+      renderer.setSize(w, h, false); composer.setSize(w, h);
       renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%';
-      cam.aspect = w / Math.max(1, h); cam.updateProjectionMatrix();
+      cam.aspect = w / h; cam.updateProjectionMatrix();
+      draw();                                          // resizing clears the canvas: fill it before the browser paints
     });
     ro.observe(el);
 
@@ -125,6 +158,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
         const m = stepMount(mnt, s, L.engine, L.cyls, dt), on = L.view.mountFlex ? 1 : 0;
         c.mount.rotation.set(m.pitch * on, 0, m.roll * on);
         c.mount.position.y = m.lift * on * c.rig.size.y;
+        c.rig.stand.flex(c.mount);
         clip.update(L.inspect);
         // heat: glowing headers / turbine, charge-pipe tint, overrun flames and diesel soot at the outlets
         const th = c.rig.thermal;
@@ -132,7 +166,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
           for (const mat of th.hot) {
             glowAt(s.headerC - (mat.userData.cooler ?? 0), tmpC);         // the downpipe runs cooler than the header
             mat.userData.base ??= mat.emissive.clone();
-            mat.emissive.copy(mat.userData.base).add(tmpC);
+            mat.emissive.copy(mat.userData.base).add(tmpC.multiplyScalar(glowGain(s.headerC - (mat.userData.cooler ?? 0))));
           }
           const warm = Math.min(1, Math.max(0, (s.chargeC - 30) / 60));
           for (const mat of th.charge) {
@@ -159,20 +193,19 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
         }
       }
       if (c.fly) {
-        const k = Math.min(1, dt * 4);
-        cam.position.lerp(c.fly.pos, k);
-        controls.target.lerp(c.fly.target, k);
-        if (cam.position.distanceTo(c.fly.pos) < 0.01) c.fly = undefined;
+        if (c.fly.step(dt, cam.position, controls.target)) c.fly = undefined;
       }
       controls.update();
       // an exploded engine is viewed from further away: the fog keeps behind it
       fog.near = Math.max(14, cam.position.distanceTo(controls.target) + 8); fog.far = fog.near + 20;
-      renderer.render(scene, cam);
+      draw();
     });
     return () => {
       off(); ro.disconnect(); controls.dispose();
       explode.dispose(); clip.dispose(); ctx.current?.rig?.dispose();
       for (const m of [flameMat, sootMat]) { m.map!.dispose(); m.dispose(); }
+      for (const p of composer.passes) p.dispose(); composer.dispose();
+      backdrop.geometry.dispose(); backdrop.material.dispose();
       key.dispose(); envTex.dispose(); pmrem.dispose(); renderer.dispose(); el.removeChild(renderer.domElement);
       ctx.current = null;
     };
@@ -187,12 +220,13 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     if (!partsReady) return;
     const c = ctx.current!;
     c.explode.bind(null); c.clip.bind(null);
-    if (c.rig) { c.mount.remove(c.rig.root); c.rig.dispose(); }
+    if (c.rig) { c.mount.remove(c.rig.root); c.stage.remove(c.rig.stand.group); c.rig.dispose(); }
     c.rig = engine.electric ? buildMotor3D(engine) : engine.rotary ? buildRotary3D(engine, induction) : buildEngine3D(engine, cyls, induction);
-    c.mount.add(c.rig.root);
+    c.mount.add(c.rig.root); c.stage.add(c.rig.stand.group);
+    for (const m of c.rig.thermal?.hot ?? []) glow(m);
     c.rig.setView(view);
     c.rig.setActive(activeCyl);
-    c.explode.bind(c.rig.root); c.clip.bind(c.rig.root, c.rig.size, c.rig.centre);
+    c.explode.bind(c.rig.root, c.rig.stand.group); c.clip.bind(c.rig.root, c.rig.size, c.rig.centre);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine, cyls, induction, partsReady]);
 
@@ -203,27 +237,26 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
   useEffect(() => {
     const c = ctx.current!;
     if (!c.rig) return;
-    const { size, centre } = c.rig;
-    // portrait viewports need to back off so the engine's width still fits
-    const d = (Math.max(size.x, size.y, size.z) * 1.3 + 0.4) * Math.max(1, 1.15 / (host.current!.clientWidth / Math.max(1, host.current!.clientHeight)));
-    const target = centre.clone();
-    const pos = new THREE.Vector3();
+    const { size, centre } = c.rig, el = host.current!, aspect = el.clientWidth / Math.max(1, el.clientHeight);
+    const target = centre.clone(), pos = new THREE.Vector3(), dir = new THREE.Vector3();
+    const from = (x: number, y: number, z: number) => frame(c.rig!.stand.outline, centre, dir.set(x, y, z).normalize(), c.cam.fov, aspect, 0.8, pos, target);
     switch (camera.preset) {
-      case 'front': pos.set(centre.x, centre.y + d * 0.1, centre.z + d * 1.1); break;
-      case 'side': pos.set(centre.x + d * 1.15, centre.y + d * 0.15, centre.z); break;
-      case 'top': pos.set(centre.x + 0.001, centre.y + d * 1.2, centre.z + 0.01); break;
+      case 'front': from(0, 0.09, 1); break;
+      case 'side': from(1, 0.13, 0); break;
+      case 'top': from(0.0008, 1, 0.008); break;
       case 'cyl': {
+        const d = Math.max(size.x, size.y, size.z) * 1.4 * Math.max(1, 1.15 / aspect);
         c.rig.cylinderWorld(activeCyl, target);
         pos.copy(target).add(new THREE.Vector3(d * 0.32, d * 0.12, d * 0.38));
         break;
       }
       case 'cam': { const v = c.rig.camView?.(activeCyl); if (v) { target.copy(v.target); pos.copy(v.pos); break; } }
       // falls through: engines without camshafts use the iso view
-      default: pos.set(centre.x + d * 0.75, centre.y + d * 0.5, centre.z + d * 0.85);
+      default: from(0.75, 0.5, 0.85);
     }
-    // nothing was framed until the first rig arrived: start there instead of flying in
-    if (!framed.current) { framed.current = true; c.cam.position.copy(pos); c.controls.target.copy(target); return; }
-    c.fly = { pos, target };
+    // the first engine is framed at once, and so is every move for people who prefer less motion
+    if (!framed.current || matchMedia('(prefers-reduced-motion: reduce)').matches) { framed.current = true; c.fly = undefined; c.cam.position.copy(pos); c.controls.target.copy(target); return; }
+    c.fly = new CameraMove(c.cam.position.clone(), c.controls.target.clone(), pos, target);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera, engine, partsReady]);
 

@@ -101,7 +101,7 @@ main:has(.with-lab) { grid-template-columns: minmax(0, 1fr) clamp(420px, 41vw, 6
 .cam-sliders .field { gap: 0; }
 .cam-sliders .row { flex-wrap: nowrap; }
 .cam-sliders .btn { flex: 1 0 auto; min-height: 28px; padding: 3px 6px; font-size: 12px; }
-.view3d { background: radial-gradient(120% 90% at 50% 40%, #1b1a19 0%, #0f0f0f 55%, #070707 100%); border-color: #1e1e1e; }
+.view3d { background: #0a0d12; border-color: #1e1e1e; }
 .viewport3d { position: absolute; inset: 0; }
 .viewport3d canvas { display: block; cursor: grab; }
 .viewport3d canvas:active { cursor: grabbing; }
