@@ -61,7 +61,9 @@ export function stockTorque(e: EnginePreset, rpm: number) {
   if (e.electric) return motorTorque(e, rpm);
   let k = knotCache.get(e);
   if (!k) { k = knots(e); knotCache.set(e, k); }
-  return Math.max(0, pchip(k, rpm));
+  // between the torque band and the power peak the engine holds its rated power, never more
+  const kw = Math.max(e.peakHp * KW_PER_HP, (e.peakNm * e.peakNmRpm[1]) / 9549);
+  return Math.max(0, Math.min(pchip(k, rpm), (kw * 9549) / rpm));
 }
 
 export const isBlower = (k: InductionKind) => k === 'roots-sc' || k === 'twin-screw-sc';

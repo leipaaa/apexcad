@@ -13,12 +13,14 @@ import FiringOrderPanel from './components/FiringOrderPanel';
 import DynoChart from './components/DynoChart';
 import ControlDock, { Pedal, Seg } from './components/ControlDock';
 import { IconClose, IconSoundOn } from './components/icons';
+import BrandLogo from './components/BrandLogo';
 import EngineSelector from './components/EngineSelector';
 import ValveTimingLab from './components/ValveTimingLab';
 import { idleLope } from './sim/valvetrain';
 import TelemetryStrip from './components/TelemetryStrip';
 import { MotorCutaway2D, PhasePanel } from './components/MotorPanels';
 import { PHASE_UVW } from './sim/motor';
+import { firePhase } from './sim/rotary';
 import RotaryCutaway2D from './components/RotaryCutaway2D';
 
 const stockInduction = (e: EnginePreset): InductionConfig => ({ kind: e.stockInduction, boostBar: e.stockBoostBar });
@@ -28,7 +30,7 @@ export default function App() {
   const [engine, setEngine] = useState<EnginePreset>(ENGINES.find(e => e.id === 'k20c1')!);
   const cyls = useMemo(() => buildCylinders(engine), [engine]);
   const [induction, setInduction] = useState<InductionConfig>(() => stockInduction(engine));
-  const [view, setView] = useState<ViewOptions>({ mode: 'xray', gas: true, fluids: true, valvetrain: true, piping: true, stand: true, mountFlex: true });
+  const [view, setView] = useState<ViewOptions>({ mode: 'xray', gas: true, fluids: true, valvetrain: true, piping: true, stand: true, mountFlex: true, block: 0.14 });
   const [activeCyl, setActiveCyl] = useState(0);
   const [camera, setCamera] = useState<{ preset: CameraPreset; nonce: number }>({ preset: 'iso', nonce: 0 });
   const [throttle, setThrottle] = useState(0);
@@ -76,7 +78,7 @@ export default function App() {
         audio.set({
           targetRpm: s.paused ? 0 : s.rpm * s.timeScale, theta: s.theta, throttle: s.throttle * on, load: Math.max(s.throttle, 0.1) * on,
           boostBar: s.boostBar, turbo: turbo ? 1 : 0, turboSpeed: turbo ? Math.min(1.2, Math.max(0, s.boostBar) / Math.max(0.4, L.induction.boostBar)) : 0,
-          scType: L.induction.kind === 'roots-sc' ? 1 : L.induction.kind === 'centrifugal-sc' ? 2 : 0, scLevel: L.induction.boostBar,
+          scType: ({ 'roots-sc': 1, 'centrifugal-sc': 2, 'twin-screw-sc': 3 } as Record<string, number>)[L.induction.kind] ?? 0, evMode: L.tune.evSound, scLevel: L.induction.boostBar,
           revLimiterCut: s.limiter ? 1 : 0, exhaustMode: L.tune.exhaustMode, uelEnabled: L.tune.uel ? 1 : 0, vtec: s.vtec ? 1 : 0,
           regen: s.torqueNm < -1 ? 1 : 0, torque: Math.abs(s.torqueNm) / L.engine.peakNm, vol: L.volume * Math.min(1, 0.4 + s.timeScale),
           bov: s.bovEvent, bovMode: L.tune.flutter ? 1 : 0, knock: s.knock, shiftCut: s.shiftT > 0 ? 1 : 0, shiftPop: s.shiftPop,
@@ -103,11 +105,11 @@ export default function App() {
     try { await audio.start(); setAudioOn(true); } catch (err) { console.warn('audio unavailable', err); }
   };
 
-  const selectEngine = (e: EnginePreset) => {
+  const selectEngine = (e: EnginePreset, keepCamera = false) => {
     const prev = sim.current;
     sim.current = { ...newSimState(e), timeScale: prev.timeScale };
     setEngine(e); setInduction(stockInduction(e)); setActiveCyl(0); setThrottle(0); setTune(defaultTune(e));
-    setCamera(c => ({ preset: 'iso', nonce: c.nonce + 1 }));
+    if (!keepCamera) setCamera(c => ({ preset: 'iso', nonce: c.nonce + 1 }));
   };
   const pick = (i: number) => { setActiveCyl(i); sim.current.activeCyl = i; };
 
@@ -141,21 +143,27 @@ export default function App() {
     setView(v => ({ ...v, valvetrain: true, stand: v.stand && !e.verticalShaft, mode: v.mode === 'open' ? 'open' : 'xray' }));
     setCamera(c => ({ preset: 'cam', nonce: c.nonce + 1 }));
   };
+  const nextRotor = e.rotary ? e.firingOrder[(e.firingOrder.indexOf(activeCyl + 1) + 1) % e.cylinders] - 1 : 0;
   const fmtRpm = (n: number) => n.toLocaleString('en-US');
   const specs: [string, string][] = e.electric ? [
     ['Type', e.electric.type],
     ['Poles / slots', `${e.electric.poles} / ${e.electric.slots}`],
     ['Max speed', `${fmtRpm(e.electric.maxRpm)} rpm`],
-    ['Reduction', `${e.electric.gearRatio}:1 single speed`],
+    ...(e.electric.rear && e.electric.front ? [
+      ['Rear axle', `${e.electric.rear.kw} kW · ${e.electric.rear.nm} Nm · ${e.electric.gears ? `2-speed ${e.electric.gears.map(g => g.toFixed(2)).join(' / ')}` : `${e.electric.rear.ratio}:1`}`],
+      ['Front axle', `${e.electric.front.kw} kW · ${e.electric.front.nm} Nm · ${e.electric.front.ratio}:1`],
+    ] as [string, string][] : [['Reduction', `${e.electric.gearRatio}:1 single speed`] as [string, string]]),
     ['Pack', `${e.electric.volts} V nominal`],
     ['Peak power', `${Math.round(e.peakHp * 0.7457)} kW (${e.peakHp} hp) @ ${fmtRpm(e.peakHpRpm)}`],
     ['Peak torque', `${e.peakNm} Nm, 0–${fmtRpm(e.peakNmRpm[1])}`],
   ] : e.rotary ? [
     ['Layout', e.configLabel],
-    ['Displacement', `${e.displacementCc.toLocaleString('en-US')} cc (2 × ${e.displacementCc / e.cylinders})`],
+    ['Displacement', `${e.displacementCc.toLocaleString('en-US')} cc (${e.cylinders} × ${e.displacementCc / e.cylinders})`],
     ['Rotor', `R ${e.rotary.genRadiusMm} · e ${e.rotary.eccMm} · ${e.rotary.widthMm} mm wide`],
     ['Compression', `${e.compression.toFixed(1)}:1`],
-    ['Ports', 'Side intake, peripheral exhaust'],
+    ['Ports', e.rotary.peripheral ? 'Peripheral intake and exhaust' : 'Side intake, peripheral exhaust'],
+    ['Ignition', `${e.rotary.plugs ?? 2} plugs per rotor`],
+    ...(e.cylinders > 2 ? [['Firing order', e.firingOrder.join('–')] as [string, string]] : []),
     ['Induction', e.inductionLabel],
     ['Peak power', `${e.peakHp} hp @ ${fmtRpm(e.peakHpRpm)}`],
     ['Peak torque', `${e.peakNm} Nm @ ${fmtRpm(e.peakNmRpm[0])}`],
@@ -199,14 +207,20 @@ export default function App() {
               <Seg label="Render mode" value={view.mode} onChange={m => setView({ ...view, mode: m })}
                 options={[['xray', 'X-ray'], ['open', 'Open'], ['solid', 'Solid'], ['wire', 'Wire']]} />
               <Seg<CameraPreset | ''> label="Camera" value="" onChange={v => (v === 'cam' ? lockCamera() : v && setCamera(c => ({ preset: v, nonce: c.nonce + 1 })))}
-                options={[['iso', 'Iso'], ['front', 'Front'], ['side', 'Side'], ['top', 'Top'], ['cyl', e.electric || e.rotary ? 'Rotor' : `Cyl ${activeCyl + 1}`], ...(e.cam ? [['cam', 'Cams'] as [CameraPreset, string]] : [])]} />
+                options={[['iso', 'Iso'], ['front', 'Front'], ['side', 'Side'], ['top', 'Top'], ['cyl', e.electric ? 'Rotor' : e.rotary ? `Rotor ${activeCyl + 1}` : `Cyl ${activeCyl + 1}`],
+                  ...(e.cam ? [['cam', 'Cams'] as [CameraPreset, string]] : e.electric?.gears ? [['cam', 'Gearset'] as [CameraPreset, string]] : e.electric?.rotor === 'eesm' ? [['cam', 'Rings'] as [CameraPreset, string]] : [])]} />
             </div>
           </div>
           {hintOpen && (
             <div className="hint" role="note">
-              <p>Hold <kbd className="kbd-desk">Space</kbd><span className="kbd-desk"> or </span>the pedal to {e.electric ? 'accelerate. Let go to regen-brake.' : e.rotary ? 'rev. Q / E shift gears.' : 'rev. Tap any cylinder to inspect it.'}</p>
+              <p>Hold <kbd className="kbd-desk">Space</kbd><span className="kbd-desk"> or </span>the pedal to {e.electric ? e.electric.rotor === 'eesm' ? 'accelerate. Let go to coast, hold B to regen.' : 'accelerate. Let go to regen-brake.' : e.rotary ? 'rev. Q / E shift gears.' : 'rev. Tap any cylinder to inspect it.'}</p>
               {!audioOn && <button className="btn on" onClick={toggleAudio}><IconSoundOn />Turn on sound</button>}
               <button className="btn icon-only ghost" onClick={() => setHintOpen(false)} aria-label="Dismiss"><IconClose /></button>
+            </div>
+          )}
+          {e.eras && (
+            <div className="era"><span>Spec</span>
+              <Seg label="Era" value={e.eraLabel!} onChange={v => selectEngine(e.eras!.find(x => x.eraLabel === v)!, true)} options={[...e.eras].reverse().map(x => [x.eraLabel!, `${x.eraLabel} · ${x.peakHp} bhp`])} />
             </div>
           )}
           <div className="overlay-hint">Drag to orbit · right-drag to pan · scroll to zoom{e.verticalShaft ? ' · vertical crankshaft, as fitted to the mower' : ''}</div>
@@ -226,12 +240,13 @@ export default function App() {
           ) : e.rotary ? (
             <>
               <div className="panel cut">
-                <div className="panel-h"><h2>Rotor 1 section</h2><span>rotor turns at ⅓ shaft speed</span></div>
-                <RotaryCutaway2D engine={e} rotor={0} />
+                <div className="panel-h"><h2>Rotor {activeCyl + 1} section</h2><span>rotor turns at ⅓ shaft speed</span>
+                  {e.cylinders > 2 && <div className="panel-tools"><Seg label="Rotor" value={activeCyl} onChange={pick} options={cyls.map(c => [c.index, String(c.number)] as [number, string])} /></div>}</div>
+                <RotaryCutaway2D engine={e} rotor={activeCyl} />
               </div>
               <div className="panel fo">
-                <div className="panel-h"><h2>Rotor 2 section</h2><span>fires 180° after rotor 1</span></div>
-                <RotaryCutaway2D engine={e} rotor={1} />
+                <div className="panel-h"><h2>Rotor {nextRotor + 1} section</h2><span>fires {((firePhase(e.rotary, nextRotor) - firePhase(e.rotary, activeCyl)) % 360 + 360) % 360}° later</span></div>
+                <RotaryCutaway2D engine={e} rotor={nextRotor} />
               </div>
             </>
           ) : (
@@ -258,7 +273,7 @@ export default function App() {
             </>
           )}
           {!showLab && <div className="panel dyno">
-            <div className="panel-h"><h2>Dyno</h2><span>{e.electric ? 'motor shaft, before the 9:1 gear' : 'dashed line is stock'}</span></div>
+            <div className="panel-h"><BrandLogo engine={e} size={18} /><h2>Dyno</h2><span>{e.electric ? (e.electric.front ? 'both motors, against rear rotor speed' : 'motor shaft, before the 9:1 gear') : `${e.name}, dashed line is stock`}</span></div>
             <DynoChart engine={e} induction={induction} cam={tune.cam} />
           </div>}
         </div>

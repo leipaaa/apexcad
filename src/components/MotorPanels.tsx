@@ -5,7 +5,7 @@ import { FONT, SANS, useCanvas } from './useCanvas';
 
 /**
  * Cross-section through the stator and rotor. Each slot shows its conductors' current: ● coming toward you,
- * ✕ going away, brightness = magnitude. The amber arrow is the stator field, the white line the rotor's magnet
+ * ✕ going away, brightness = magnitude. A wound rotor shows its coils lit by the DC field current instead of magnets. The amber arrow is the stator field, the white line the rotor's magnet
  * (d-) axis: torque comes from the field pulling the magnets round, 90° electrical ahead of them.
  */
 export function MotorCutaway2D({ engine: e }: { engine: EnginePreset }) {
@@ -29,18 +29,37 @@ export function MotorCutaway2D({ engine: e }: { engine: EnginePreset }) {
         else { const d = r * 0.45; g.beginPath(); g.moveTo(x - d, y - d); g.lineTo(x + d, y + d); g.moveTo(x + d, y - d); g.lineTo(x - d, y + d); g.stroke(); }
       }
     }
-    // rotor with V-pair magnets
-    g.fillStyle = '#3d3e41'; g.beginPath(); g.arc(cx, cy, 70 * k, 0, Math.PI * 2); g.fill();
-    for (let p = 0; p < m.poles; p++) {
-      const c = (p / m.poles) * Math.PI * 2 + rot;
-      g.fillStyle = p % 2 ? '#8a8c90' : '#E5322D';
-      for (const sd of [-1, 1]) {
-        const a = c + sd * 0.2;
-        g.save(); g.translate(cx + Math.cos(a) * 52 * k, cy - Math.sin(a) * 52 * k); g.rotate(-(a + sd * 0.55));
-        g.fillRect(-2.8 * k, -12 * k, 5.6 * k, 24 * k); g.restore();
+    const eesm = m.rotor === 'eesm';
+    if (eesm) {
+      // wound rotor: one pole tooth and copper coil per pole, lit by the DC excitation current
+      for (let p = 0; p < m.poles; p++) {
+        const c = (p / m.poles) * Math.PI * 2 + rot, sh = (Math.PI / m.poles) * 0.74;
+        g.save(); g.translate(cx, cy); g.rotate(-c); g.fillStyle = '#4a4b4e';
+        g.fillRect(14 * k, -12 * k, 46 * k, 24 * k);
+        g.beginPath(); g.arc(0, 0, 70 * k, -sh, sh); g.arc(0, 0, 58 * k, sh * 0.96, -sh * 0.96, true); g.fill();
+        for (const sd of [-1, 1]) {
+          g.fillStyle = '#8a5a2c'; g.fillRect(33 * k, (sd > 0 ? 13 : -21) * k, 22 * k, 8 * k);
+          g.globalAlpha = s.exc; g.fillStyle = '#FFB25A'; g.fillRect(33 * k, (sd > 0 ? 13 : -21) * k, 22 * k, 8 * k); g.globalAlpha = 1;
+        }
+        g.restore();
+        g.globalAlpha = 0.15 + 0.85 * s.exc; g.fillStyle = '#f2f2f0'; g.font = `600 ${Math.max(9, 11 * k)}px ${FONT}`; g.textAlign = 'center';
+        g.fillText(p % 2 ? 'S' : 'N', cx + Math.cos(c) * 64 * k, cy - Math.sin(c) * 64 * k + 4); g.globalAlpha = 1;
       }
-      g.fillStyle = '#f2f2f0'; g.font = `600 ${Math.max(9, 11 * k)}px ${FONT}`; g.textAlign = 'center';
-      g.fillText(p % 2 ? 'S' : 'N', cx + Math.cos(c) * 30 * k, cy - Math.sin(c) * 30 * k + 4);
+      g.fillStyle = '#3d3e41'; g.beginPath(); g.arc(cx, cy, 30 * k, 0, Math.PI * 2); g.fill();
+    } else {
+      g.fillStyle = '#3d3e41'; g.beginPath(); g.arc(cx, cy, 70 * k, 0, Math.PI * 2); g.fill();
+      const f = 6 / m.poles;
+      for (let p = 0; p < m.poles; p++) {
+        const c = (p / m.poles) * Math.PI * 2 + rot;
+        g.fillStyle = p % 2 ? '#8a8c90' : '#E5322D';
+        for (const sd of [-1, 1]) {
+          const a = c + sd * 0.2 * f;
+          g.save(); g.translate(cx + Math.cos(a) * 52 * k, cy - Math.sin(a) * 52 * k); g.rotate(-(a + sd * 0.55));
+          g.fillRect(-2.8 * k, -12 * k * f, 5.6 * k, 24 * k * f); g.restore();
+        }
+        g.fillStyle = '#f2f2f0'; g.font = `600 ${Math.max(9, 11 * k)}px ${FONT}`; g.textAlign = 'center';
+        g.fillText(p % 2 ? 'S' : 'N', cx + Math.cos(c) * 30 * k, cy - Math.sin(c) * 30 * k + 4);
+      }
     }
     g.fillStyle = '#c8c8c8'; g.beginPath(); g.arc(cx, cy, 16 * k, 0, Math.PI * 2); g.fill();
     // rotor d-axis (north pole centre) and stator field direction
@@ -51,7 +70,7 @@ export function MotorCutaway2D({ engine: e }: { engine: EnginePreset }) {
       g.beginPath(); g.moveTo(x, y);
       g.lineTo(x - Math.cos(a - 0.4) * 10, y + Math.sin(a - 0.4) * 10); g.lineTo(x - Math.cos(a + 0.4) * 10, y + Math.sin(a + 0.4) * 10); g.fill();
     };
-    arrow(rot, 66 * k, '#f2f2f0', 1.5);
+    if (!eesm || s.exc > 0.05) arrow(rot, 66 * k, '#f2f2f0', 1.5);
     const load = Math.abs(s.torqueNm) / e.peakNm;
     if (load > 0.02) arrow(rot + (Math.sign(s.torqueNm) * Math.PI) / 2 / pp, 100 * k, '#F59E0B', 2.5);
     // readout
@@ -59,9 +78,9 @@ export function MotorCutaway2D({ engine: e }: { engine: EnginePreset }) {
     g.font = `11px ${FONT}`; g.fillStyle = '#A8A29E'; g.textAlign = 'center';
     g.fillText(`θe ${((elecAngle(e, s.theta) / DEG) % 360).toFixed(0).padStart(3)}° · ${fe.toFixed(0)} Hz · ${s.torqueNm < -1 ? 'regen' : 'drive'} ${(load * 100).toFixed(0)}%`, cx, h - 8);
     g.font = `600 13px ${SANS}`; g.fillStyle = s.torqueNm < -1 ? '#34D399' : load > 0.02 ? '#F59E0B' : '#8F8C88';
-    g.fillText(s.torqueNm < -1 ? 'Regenerating' : load > 0.02 ? 'Field pulling the rotor' : 'Coasting', cx, h - 24);
+    g.fillText(s.torqueNm < -1 ? 'Regenerating' : load > 0.02 ? eesm ? 'DC field on, rotor pulled round' : 'Field pulling the rotor' : eesm ? 'Field off: coasting, no magnet drag' : 'Coasting', cx, h - 24);
   });
-  return <canvas ref={ref} className="fill" aria-label="Motor cross-section: stator slots coloured by phase current, rotor magnets, field arrow" />;
+  return <canvas ref={ref} className="fill" aria-label="Motor cross-section: stator slots coloured by phase current, rotor poles, field arrow" />;
 }
 
 /** Three-phase currents across one electrical revolution, with the live electrical angle as the cursor. */
@@ -97,7 +116,7 @@ export function PhasePanel({ engine: e }: { engine: EnginePreset }) {
   return (
     <div className="panel-body">
       <canvas ref={ref} className="fill" aria-label="Three-phase current waveforms U, V, W" />
-      <div className="fo-note">The inverter builds three sine currents 120° apart. Their sum is a field that turns {pp}× slower than the electrical angle, locked {'≈'}90° ahead of the rotor magnets.</div>
+      <div className="fo-note">The inverter builds three sine currents 120° apart. Their sum is a field that turns {pp}× slower than the electrical angle, locked {'≈'}90° ahead of the rotor's {e.electric!.rotor === 'eesm' ? 'excited poles' : 'magnets'}.</div>
     </div>
   );
 }

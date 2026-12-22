@@ -14,6 +14,16 @@ export function convexHull(pts: THREE.Vector2[]) {
 export const armShape = (circles: [number, number, number][]) =>
   new THREE.Shape(convexHull(circles.flatMap(([x, y, r]) => Array.from({ length: 24 }, (_, i) => new THREE.Vector2(x + r * Math.cos(i * Math.PI / 12), y + r * Math.sin(i * Math.PI / 12))))));
 
+/** Lay a surface texture over a boxy part at real scale (one tile = 180 mm), projected along each face's main axis. */
+export function boxUV<G extends THREE.BufferGeometry>(g: G): G {
+  const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv, step = g.index ? 1 : 3;
+  for (let i = 0; i < p.count; i += step) {
+    let x = 0, y = 0, z = 0; for (let k = i; k < i + step; k++) { x += Math.abs(n.getX(k)); y += Math.abs(n.getY(k)); z += Math.abs(n.getZ(k)); }
+    for (let k = i; k < i + step; k++) uv.setXY(k, (x > y && x > z ? p.getZ(k) : p.getX(k)) / 180, (y > x && y > z ? p.getZ(k) : p.getY(k)) / 180);
+  }
+  return g;
+}
+
 /** Toothed wheel; a tooth points along angle `phase`. Rounded flanks, so sprockets, belt pulleys and spur gears share it. */
 export function toothedShape(teeth: number, r: number, add: number, ded: number, phase: number, hole = 0) {
   const s = new THREE.Shape(), n = teeth * 10;

@@ -3,10 +3,14 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { EnginePreset, InductionConfig, SimState, ViewOptions } from '../types/engine';
 import { PHASE_COLORS } from '../sim/kinematics';
 import { isTurbo } from '../sim/dyno';
-import { flankPoint, faceStroke, housingPoint, rotorPose, rotorShaft } from '../sim/rotary';
+import { firePhase, flankPoint, faceStroke, housingPoint, plugXs, rotorPose, rotorShaft, sinceFire, trumpetExt } from '../sim/rotary';
 import type { EngineRig } from './buildEngine3D';
 import { MM, tipAt } from './buildEngine3D';
-import { turboAssembly } from './parts';
+import { Bin } from './castings';
+import { castOpacity, dress } from './materials';
+import type { PipeInfo } from './piping';
+import { part, turboAssembly } from './parts';
+import { slab, toothedShape } from './shapes';
 
 const D = Math.PI / 180;
 const CH = 20;                                   // samples per chamber edge
@@ -15,7 +19,8 @@ const CH = 20;                                   // samples per chamber edge
  * Wankel rotary in millimetres, housing frame +y = spark plugs, ports on −y; the whole unit is turned 90° so the
  * major axis stands vertical with the plugs on the left and the ports on the right, as it sits in the car.
  * Rotor housings + side plates (translucent in X-ray), rotors orbiting the eccentric shaft, chamber gas coloured by
- * stroke, twin leading/trailing plugs per rotor, intake plenum on top, exhaust into the turbos.
+ * stroke, leading/trailing plugs per rotor, exhaust into the turbos or a merge collector. The race engine breathes through
+ * peripheral ports and telescopic trumpets that shorten as the revs rise. The pulley end is +z, rotor 1 next to it.
  */
 export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig {
   const g = e.rotary!, R = g.genRadiusMm, E = g.eccMm, W = g.widthMm, n = e.cylinders;
@@ -32,9 +37,11 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   const dark = std('#1a1a1a', 0.5, 0.3);
   const hot = std('#8a5a3c', 0.45, 0.7);
   const plenumMat = std(e.look.plenum, 0.5, 0.45);
+  const down = std('#8a6a52', 0.55, 0.8); down.userData.cooler = 130;
+  dress(housingMat, 'sand', 1); dress(plateMat, 'sand', 1.2); dress(hot, 'sand', 0.6); dress(down, 'brushed', 0.4);
   const plugGlow = std('#2a2a2a', 0.4, 0.3, { emissive: new THREE.Color('#FFB020'), emissiveIntensity: 0 });
 
-  const pitch = W + 22, zOf = (k: number) => (k - (n - 1) / 2) * pitch;
+  const pitch = W + 22, zOf = (k: number) => ((n - 1) / 2 - k) * pitch;
   const outW = R + E + 34, outH = R - E + 48;
   const outline = () => {
     const s = new THREE.Shape(), rr = 26;
@@ -52,7 +59,7 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   const plateGeo = new THREE.ExtrudeGeometry(ps, { depth: 20, bevelEnabled: false, curveSegments: 6 }).translate(0, 0, -10);
   const shell = new THREE.Group(); unit.add(shell);
   for (let k = 0; k < n; k++) { const h = new THREE.Mesh(housingGeo, housingMat); h.position.z = zOf(k); shell.add(h); }
-  for (let k = 0; k <= n; k++) { const p = new THREE.Mesh(plateGeo, plateMat); p.position.z = zOf(k) - pitch / 2; shell.add(p); }
+  for (let k = 0; k <= n; k++) { const p = new THREE.Mesh(plateGeo, plateMat); p.position.z = zOf(k) + pitch / 2; shell.add(p); }
 
   // rotor (shape in its own frame: shaft angle 0 → centre (E,0), rotation 0)
   const p0 = rotorPose(g, 0), rs = new THREE.Shape();
@@ -74,10 +81,10 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   shaft.add(new THREE.Mesh(new THREE.CylinderGeometry(21, 21, span, 24).rotateX(Math.PI / 2), steel));
   for (let k = 0; k < n; k++) {
     const lobe = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.3, R * 0.3, W - 10, 32).rotateX(Math.PI / 2), steel);
-    lobe.position.set(E * Math.cos(k * Math.PI), E * Math.sin(k * Math.PI), zOf(k)); shaft.add(lobe);
+    const a = -firePhase(g, k) * D; lobe.position.set(E * Math.cos(a), E * Math.sin(a), zOf(k)); shaft.add(lobe);
   }
   const pulley = new THREE.Mesh(new THREE.CylinderGeometry(62, 62, 34, 40).rotateX(Math.PI / 2), dark); pulley.position.z = span / 2 - 40;
-  const fly = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.95, R * 0.95, 16, 48).rotateX(Math.PI / 2), dark); fly.position.z = -span / 2 + 30;
+  const fly = new THREE.Mesh(slab(toothedShape(118, R * 0.97, 2, 2.4, 0, 26), 14), steel); fly.position.z = -span / 2 + 30;
   const notch = new THREE.Mesh(new THREE.BoxGeometry(8, 22, 36), steel); notch.position.set(0, 52, span / 2 - 40);
   shaft.add(pulley, fly, notch);
 
@@ -96,53 +103,111 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
     chambers.push({ geo, mat, k, i });
   }
 
-  // spark plugs (leading + trailing) through the housing on the +y side
+  // castings: tension bolts through the whole stack, housing ribs, finned sump underneath (local −x)
+  const bin = new Bin(), stack = n * pitch;
+  for (const [x, y] of [[-1, -1], [-1, 0], [-1, 1], [1, -1], [1, 0], [1, 1], [-0.45, 1], [0.45, 1], [-0.5, -1], [0.35, -1]]) {
+    const bx = x * (outW - 13), by = y * (outH - 11);
+    bin.add(steel, new THREE.CylinderGeometry(4, 4, stack + 30, 10).rotateX(Math.PI / 2), bx, by, 0);
+    for (const q of [-1, 1]) bin.add(steel, new THREE.CylinderGeometry(9, 9, 9, 6).rotateX(Math.PI / 2), bx, by, q * (stack / 2 + 14));
+  }
+  for (let k = 0; k < n; k++) for (const q of [-0.25, 0.25]) for (const y of [-1, 1]) bin.add(housingMat, new RoundedBoxGeometry(outW * 1.7, 9, 6, 1, 2), 0, y * (outH + 3), zOf(k) + q * W);
+  const panX = -outW - 34; bin.add(plateMat, new RoundedBoxGeometry(68, outH * 1.55, stack * 0.96, 3, 12), panX, 0, 0);
+  for (let i = 0; i < 9; i++) bin.add(plateMat, new THREE.BoxGeometry(14, 4, stack * 0.86), panX - 38, (i / 8 - 0.5) * outH * 1.3, 0);
+  bin.flush(shell);
+
+  // spark plugs through the housing on the +y side
   const plugs: THREE.Mesh[][] = [];
   for (let k = 0; k < n; k++) {
-    const pair: THREE.Mesh[] = [];
-    for (const x of [-0.16 * R, 0.16 * R]) {
+    const set: THREE.Mesh[] = [];
+    for (const f of plugXs(g)) {
       const pl = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 70, 12), plugGlow.clone()); own.push(pl.material as THREE.Material);
-      pl.position.set(x, outH + 20, zOf(k)); shell.add(pl); pair.push(pl);
-      const boot = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 40, 12), dark); boot.position.set(x, outH + 66, zOf(k)); shell.add(boot);
+      pl.position.set(f * R, outH + 20, zOf(k)); shell.add(pl); set.push(pl);
+      const boot = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 40, 12), dark); boot.position.set(f * R, outH + 66, zOf(k)); shell.add(boot);
     }
-    plugs.push(pair);
+    plugs.push(set);
   }
 
-  // intake: side-port runners from each side plate up to a plenum (world top); exhaust: peripheral port into the turbos
   const piping = new THREE.Group(); unit.add(piping);
-  const tube = (pts: THREE.Vector3[], rad: number, m: THREE.Material) =>
-    piping.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 32, rad, 12), m));
-  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const zs = Array.from({ length: n }, (_, k) => zOf(k));
-  const plenumX = outW + 110, plenumY = -0.35 * R;
-  const plen = new THREE.Mesh(new RoundedBoxGeometry(80, 90, n * pitch + 120, 4, 18), plenumMat); plen.position.set(plenumX, plenumY, 0); piping.add(plen);
-  for (const z of zs) for (const s of [-1, 1]) tube([V(0.42 * R, -0.55 * R, z + s * (pitch / 2)), V(outW - 10, -0.5 * R, z + s * (pitch / 2 + 6)), V(plenumX - 30, plenumY, z + s * pitch * 0.3)], 13, plenumMat);
-  const tb = new THREE.Mesh(new THREE.CylinderGeometry(34, 34, 50, 24).rotateX(Math.PI / 2), steel); tb.position.set(plenumX, plenumY, -(n * pitch) / 2 - 85); piping.add(tb);
-  const turbo = isTurbo(ind.kind);
-  const nT = !turbo ? 0 : ind.kind === 'turbo' ? 1 : 2;
-  const exits = zs.map(z => { const [x, y] = housingPoint(g, -112 * D); return V(x, y, z); });
-  const turbos: THREE.Object3D[] = [];
-  const TB = 92, tx = -0.3 * R, ty = -outH - 115;           // turbos sized like a ~92 mm-bore engine's
-  const comp = std('#b9bab6', 0.35, 0.75);
-  const inlets: THREE.Vector3[] = [], tips: THREE.Object3D[] = [];
-  for (let t = 0; t < nT; t++) {
-    const c = V(tx, ty, nT === 1 ? 0 : (t - 0.5) * pitch * 1.25);
-    const asm = turboAssembly(TB, { turbo: hot, compressor: comp, steel });
-    asm.group.position.copy(c); piping.add(asm.group); turbos.push(asm.wheel);
-    inlets.push(c.clone().add(V(0, 0.34 * TB, 0)));
-    // downpipe off the turbine, charge pipe from the compressor up and over to the throttle body
-    const dp = c.clone().add(V(0, 0, -0.2 * TB));
-    tube([dp, dp.clone().add(V(-0.3 * TB, -0.2 * TB, -0.4 * TB)), dp.clone().add(V(-1.4 * TB, -0.5 * TB, -1.6 * TB))], 0.15 * TB, hot);
-    tipAt(piping, dp.clone().add(V(-1.4 * TB, -0.5 * TB, -1.6 * TB)), tips);
-    const co = c.clone().add(V(0, -0.36 * TB, 0.36 * TB));
-    tube([co, co.clone().add(V(0, -0.5 * TB, 0.3 * TB)), V(plenumX + 60, plenumY - 60, -(n * pitch) / 2 - 200), V(plenumX, plenumY, -(n * pitch) / 2 - 110)], 0.13 * TB, comp);
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z), FWD = V(0, 0, 1);   // local +x is up in the car
+  const tube = (pts: THREE.Vector3[], rad: number, m: THREE.Material, open?: 'a' | 'b') => {
+    const t = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 36, rad, 14), m);
+    t.userData.pipe = { a: pts[0].clone(), b: pts[pts.length - 1].clone(), rad, open } satisfies PipeInfo; piping.add(t);
+  };
+  const put = (geo: THREE.BufferGeometry, m: THREE.Material, at: THREE.Vector3) => { const o = new THREE.Mesh(geo, m); o.position.copy(at); piping.add(o); return o; };
+  const zs = Array.from({ length: n }, (_, k) => zOf(k)), zFront = stack / 2;
+  const turbo = isTurbo(ind.kind), nT = !turbo ? 0 : ind.kind === 'turbo' ? 1 : 2;
+  const TB = 92;                                                          // turbos and filters sized like a ~92 mm-bore engine's
+  const comp = std('#b9bab6', 0.35, 0.75); dress(comp, 'brushed', 0.3);
+  const filterMat = std('#2a2a2a', 0.9, 0.1);
+  const filter = (at: THREE.Vector3, dir: THREE.Vector3) => {
+    const f = part('filter', TB, { Filter: filterMat, Rubber: dark }) ?? new THREE.Mesh(new THREE.CylinderGeometry(0.34 * TB, 0.2 * TB, 0.55 * TB, 24).rotateX(Math.PI / 2).translate(0, 0, 0.27 * TB), filterMat);
+    f.position.copy(at); f.quaternion.setFromUnitVectors(FWD, dir); piping.add(f);
+  };
+
+  // ---- intake ----
+  const plenumX = outW + 110, plenumY = -0.35 * R, body = V(plenumX, plenumY, zFront + 98);
+  const slide = new THREE.Group(), TRAVEL = 95; let ext = 1;
+  const racing = g.trumpets && !turbo;
+  if (racing) {
+    // each rotor: peripheral port → fixed lower tube → telescopic trumpet sleeved over it; all four move on one rail
+    const bell = std(e.look.plenum, 0.25, 0.85, { side: THREE.DoubleSide }), y0 = -outH - 62, x0 = outW * 0.42;
+    for (const z of zs) {
+      const [px, py] = housingPoint(g, -62 * D);
+      tube([V(px, py + 4, z), V(px + 4, -outH - 8, z), V(px + 34, y0 + 4, z), V(x0 + 40, y0, z), V(x0 + 150, y0, z)], 24, plenumMat, 'b');
+      put(new THREE.CylinderGeometry(32, 32, 26, 28).rotateZ(-Math.PI / 2), steel, V(x0 + 30, y0, z));                 // slide throttle body
+      const prof = Array.from({ length: 21 }, (_, i) => new THREE.Vector2(27 + 24 * (i / 20) ** 6, 135 * (i / 20)));
+      const t = new THREE.Mesh(new THREE.LatheGeometry(prof, 36).rotateZ(-Math.PI / 2), bell); t.position.set(x0 + 52, y0, z); slide.add(t);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(29, 3.5, 8, 32).rotateY(Math.PI / 2), steel); ring.position.set(x0 + 58, y0, z); slide.add(ring);
+    }
+    const rail = new THREE.Mesh(new RoundedBoxGeometry(9, 12, stack, 2, 3), dark); rail.position.set(x0 + 60, y0 + 34, 0); slide.add(rail);
+    piping.add(slide);
+    put(new RoundedBoxGeometry(70, 30, 34, 3, 6), dark, V(x0 + 18, y0 + 36, 0));                                        // actuator that drives the rail
+    put(new THREE.CylinderGeometry(5, 5, 150, 12).rotateZ(-Math.PI / 2), steel, V(x0 + 80, y0 + 34, 0));
+  } else {
+    const len = stack + 120;
+    put(new RoundedBoxGeometry(80, 90, len, 4, 18), plenumMat, V(plenumX, plenumY, 0));
+    for (const z of zs) {
+      if (g.peripheral) { const [px, py] = housingPoint(g, -62 * D); tube([V(px, py + 4, z), V(px + 10, -outH - 20, z), V(outW + 20, -outH + 10, z), V(plenumX - 30, plenumY, z)], 20, plenumMat); }
+      else for (const q of [-1, 1]) tube([V(0.42 * R, -0.55 * R, z + q * (pitch / 2)), V(outW - 10, -0.5 * R, z + q * (pitch / 2 + 6)), V(plenumX - 30, plenumY, z + q * pitch * 0.3)], 13, plenumMat);
+    }
+    put(new THREE.CylinderGeometry(34, 34, 50, 24).rotateX(Math.PI / 2), steel, body.clone().add(V(0, 0, -14)));
+    if (!turbo) { tube([body, body.clone().add(V(0, 0, 50))], 24, dark); filter(body.clone().add(V(0, 0, 46)), FWD); }
   }
-  exits.forEach((p, k) => {
-    const out = p.clone().setLength(p.length() + 50);
-    const to = inlets[Math.min(k, inlets.length - 1)];
-    tube(to ? [p, out, out.clone().lerp(to, 0.5).add(V(0, 0, 0)), to] : [p, out, V(out.x - 40, out.y - 240, p.z), V(out.x - 60, out.y - 420, p.z + 200)], 0.15 * TB, hot);
-  });
-  if (!nT) tube([V(plenumX, plenumY, -(n * pitch) / 2 - 110), V(plenumX, plenumY, -(n * pitch) / 2 - 220)], 30, dark);
+
+  // ---- exhaust and turbos ----
+  const exits = zs.map(z => { const [x, y] = housingPoint(g, -112 * D); return V(x, y + 4, z); });
+  const turbos: THREE.Object3D[] = [], tips: THREE.Object3D[] = [];
+  if (nT) {
+    const Ts = Array.from({ length: nT }, (_, t) => V(-0.3 * R, -outH - 125, nT === 1 ? 0 : (0.5 - t) * Math.max(pitch * 1.25, 1.9 * TB)));
+    // front-mount intercooler: hot tank under the turbos, cold tank below the throttle body
+    const zi = zFront + 215, ic = V(-30, -70, zi), Wi = 250;
+    const coreMat = std('#8f9294', 0.45, 0.8);
+    put(new THREE.BoxGeometry(110, Wi, 26), coreMat, ic);
+    for (let i = 0; i < 9; i++) put(new THREE.BoxGeometry(3, Wi, 32), comp, ic.clone().add(V((i / 8 - 0.5) * 100, 0, 0)));
+    for (const q of [-1, 1]) put(new RoundedBoxGeometry(116, 34, 38, 4, 14), comp, ic.clone().add(V(0, q * (Wi / 2 + 12), 0)));
+    const hotTank = ic.clone().add(V(0, -Wi / 2 - 12, 0)), coldTank = ic.clone().add(V(0, Wi / 2 + 12, 0));
+    Ts.forEach((c, t) => {
+      const asm = turboAssembly(TB, { turbo: hot, compressor: comp, steel });
+      asm.group.position.copy(c); asm.group.rotation.z = -Math.PI / 2; piping.add(asm.group); turbos.push(asm.wheel);     // compressor outlet points up
+      const dp = c.clone().add(V(0, 0, -0.22 * TB)), end = dp.clone().add(V(-1.5 * TB, -0.3 * TB, 0)).setZ(-stack / 2 - 2.2 * TB);
+      tube([dp, dp.clone().add(V(0, 0, -0.3 * TB)), dp.clone().add(V(-0.8 * TB, -0.1 * TB, -0.7 * TB)), end.clone().add(V(0, 0, 0.6 * TB)), end], 0.18 * TB, down, 'b'); tipAt(piping, end, tips);
+      filter(c.clone().add(V(0, 0, 0.6 * TB)), FWD);
+      const o = c.clone().add(V(0.34 * TB, 0, 0.36 * TB)), into = hotTank.clone().add(V(24 - 48 * t, 0, 0)), side = c.y - (0.7 + 0.32 * t) * TB;
+      tube([o, o.clone().add(V(0.32 * TB, 0, 0)), V(o.x + 0.3 * TB, side, o.z + 0.4 * TB), V(into.x, side, Math.max(o.z + 0.9 * TB, zi - 70)), into.clone().add(V(0, -40, -12)), into], 0.13 * TB, comp);
+      const at = exits.reduce((a, p, k) => (Math.min(nT - 1, Math.floor((k * nT) / n)) === t ? [...a, p] : a), [] as THREE.Vector3[]);
+      for (const p of at) { const inlet = c.clone().add(V(0.05 * TB, 0.3 * TB, 0)); tube([p, V(p.x - 6, -outH - 14, p.z), inlet.clone().add(V(0, 0.22 * TB, (p.z - inlet.z) * 0.35)), inlet], 0.16 * TB, hot); }
+    });
+    tube([coldTank, coldTank.clone().add(V(20, 36, 6)), V((coldTank.x + body.x) / 2, coldTank.y + 30, zi + 4), body.clone().add(V(0, 0, 55)), body], 0.14 * TB, comp);
+  } else {
+    // equal-length primaries into one collector behind the engine
+    const C0 = V(-outW * 0.75, -outH - 120, -stack / 2 - 105), end = V(C0.x - 60, C0.y - 30, C0.z - 430), ring = n > 2 ? 34 : 25;
+    exits.forEach((p, k) => {
+      const a = ((k + 0.5) / n) * Math.PI * 2, e1 = C0.clone().add(V(Math.cos(a) * ring, Math.sin(a) * ring, 0));
+      tube([p, V(p.x - 8, -outH - 16, p.z), V(e1.x + 26, -outH - 78 - 13 * (n - 1 - k), p.z - 46), e1.clone().add(V(0, 0, 60)), e1.clone().add(V(0, 0, -8))], 23, hot);
+    });
+    const cone = put(new THREE.CylinderGeometry(ring + 25, 33, 130, 36).rotateX(Math.PI / 2), hot, C0.clone().add(V(0, 0, -62))); void cone;
+    tube([C0.clone().add(V(0, 0, -122)), C0.clone().add(V(-8, -4, -190)), end.clone().add(V(0, 0, 90)), end], 33, down, 'b'); tipAt(piping, end, tips);
+  }
 
   // floor + grid
   const standGroup = new THREE.Group();
@@ -160,15 +225,16 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   let turboOmega = 0;
   const update = (s: SimState, dt: number) => {
     for (let k = 0; k < n; k++) {
-      const sh = rotorShaft(s.theta, k), pose = rotorPose(g, sh);
+      const sh = rotorShaft(g, s.theta, k), pose = rotorPose(g, sh);
       rotors[k].position.x = pose.cx; rotors[k].position.y = pose.cy; rotors[k].rotation.z = pose.a;
       // plug flash for the 25° after this rotor's compression TDC
-      const since = (((s.theta - k * 180) % 360) + 360) % 360;
+      const since = sinceFire(g, s.theta, k);
       for (const pl of plugs[k]) (pl.material as THREE.MeshStandardMaterial).emissiveIntensity = s.running && s.rpm > 50 && since < 25 ? 3 * (1 - since / 25) : 0;
     }
-    shaft.rotation.z = rotorShaft(s.theta, 0) * D;
+    shaft.rotation.z = rotorShaft(g, s.theta, 0) * D;
+    if (racing) { ext += (trumpetExt(s.rpm) - ext) * Math.min(1, dt * (s.paused ? 0 : 7)); slide.position.x = TRAVEL * ext; }
     for (const c of chambers) {
-      const pose = rotorPose(g, rotorShaft(s.theta, c.k));
+      const pose = rotorPose(g, rotorShaft(g, s.theta, c.k));
       const pos = c.geo.attributes.position.array as Float32Array;
       for (let j = 0; j < CH; j++) {
         const sj = j / (CH - 1);
@@ -186,8 +252,10 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   };
   const setView = (v: ViewOptions) => {
     shell.visible = v.mode !== 'open';
-    const solid = v.mode === 'solid';
-    for (const m of [housingMat, plateMat]) { m.opacity = solid ? 1 : v.mode === 'wire' ? 0.04 : m === housingMat ? 0.14 : 0.1; m.depthWrite = solid; m.needsUpdate = true; }
+    for (const [m, base] of [[housingMat, 0.14], [plateMat, 0.1]] as const) {
+      m.opacity = v.mode === 'solid' ? 1 : v.mode === 'wire' ? 0.04 : castOpacity(base, v.block);
+      m.visible = m.opacity > 0.002; m.depthWrite = m.opacity > 0.97; m.needsUpdate = true;
+    }
     for (const m of own) if (m instanceof THREE.MeshStandardMaterial) m.wireframe = v.mode === 'wire';
     gasGroup.visible = v.gas;
     piping.visible = v.piping;
@@ -197,7 +265,7 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
     root, pickables: [], size, centre,
     cylinderWorld: (i, out) => out.set(0, 0, zOf(Math.min(i, n - 1))).applyMatrix4(unit.matrixWorld),
     update, setView, setActive: () => {},
-    thermal: { hot: hot instanceof THREE.MeshStandardMaterial ? [hot] : [], charge: comp instanceof THREE.MeshStandardMaterial ? [comp] : [], tips },
+    thermal: { hot: [hot, down], charge: [comp], tips },
     dispose: () => {
       root.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); });
       for (const m of own) m.dispose();

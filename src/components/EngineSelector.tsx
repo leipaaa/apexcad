@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EnginePreset } from '../types/engine';
 import { ENGINES } from '../data/engines';
+import BrandLogo from './BrandLogo';
 import { IconChevron } from './icons';
 
 interface Props { engine: EnginePreset; onSelect(e: EnginePreset): void }
@@ -24,6 +25,7 @@ export default function EngineSelector({ engine, onSelect }: Props) {
   return (
     <div className="selector">
       <button ref={btn} className="sel-btn" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="listbox">
+        <BrandLogo engine={engine} size={28} />
         <span className="sel-name">{engine.name}</span>
         <span className="sel-car">{engine.car}</span>
         <span className="caret"><IconChevron /></span>
@@ -37,7 +39,7 @@ export default function EngineSelector({ engine, onSelect }: Props) {
                 <div className="group-h">{n === -1 ? 'Rotary' : n === 0 ? 'Electric' : n === 1 ? 'Single cylinder' : `${n} cylinders`}</div>
                 {ENGINES.filter(e => kind(e) === n).map(e => (
                   <button key={e.id} role="option" aria-selected={e.id === engine.id} className={`card ${e.id === engine.id ? 'on' : ''}`} onClick={() => { onSelect(e); setOpen(false); btn.current?.focus(); }}>
-                    <span className="card-top"><b>{e.name}</b><span className="num">{e.peakHp.toLocaleString('en-US')} hp</span></span>
+                    <span className="card-top"><b><BrandLogo engine={e} size={20} />{e.name}</b><span className="num">{e.peakHp.toLocaleString('en-US')} hp</span></span>
                     <span className="card-car">{e.car}</span>
                     <span className="card-spec">{e.electric ? `${e.configLabel} · ${Math.round(e.peakHp * 0.7457)} kW · ${e.inductionLabel}` : `${e.configLabel} · ${(e.displacementCc / 1000).toFixed(e.displacementCc < 1000 ? 2 : 1)} L · ${e.inductionLabel}`}</span>
                   </button>

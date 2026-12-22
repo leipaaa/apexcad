@@ -37,7 +37,7 @@ export default function FiringOrderPanel({ engine: e, cyls, activeCyl, onPick }:
     g.strokeStyle = '#E5322D'; g.lineWidth = 2;
     g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(pa) * dialR, cy + Math.sin(pa) * dialR); g.stroke();
     g.fillStyle = '#F2F2F0'; g.font = `600 12px ${FONT}`;
-    g.fillText(`θ ${s.theta.toFixed(0)}°`, cx, cy + 4);
+    if (dialR > 52) g.fillText(`θ ${s.theta.toFixed(0)}°`, cx, cy + 4);                    // no room between the numbers on a small dial
     g.fillStyle = '#A8A29E'; g.font = `11px ${FONT}`;
     g.fillText('0°', cx, cy - dialR - 6);
 
@@ -48,7 +48,7 @@ export default function FiringOrderPanel({ engine: e, cyls, activeCyl, onPick }:
     const cell = Math.min(mw / (rows + 0.6), (h - 50) / Math.max(2, banks.length + 0.5), 34);
     const my0 = (h - banks.length * cell) / 2 + 6;
     g.textAlign = 'right'; g.fillStyle = '#A8A29E'; g.font = `11px ${FONT}`;
-    banks.forEach((b, bi) => g.fillText(`${b > 0 ? '+' : ''}${b}°`, mx0 + 6, my0 + bi * cell + cell / 2 + 3));
+    banks.forEach((b, bi) => g.fillText(b ? `${b > 0 ? 'L' : 'R'} ${Math.abs(b)}°` : '0°', mx0 + 6, my0 + bi * cell + cell / 2 + 3));
     g.textAlign = 'center';
     for (const c of cyls) {
       const bi = banks.indexOf(c.bankDeg);
@@ -62,7 +62,7 @@ export default function FiringOrderPanel({ engine: e, cyls, activeCyl, onPick }:
       hits.current.push({ x: px, y: py, r: rr, i: c.index });
     }
     g.textAlign = 'left'; g.fillStyle = '#A8A29E'; g.font = `11px ${SANS}`;
-    g.fillText('Timing end →', mx0 + 22, my0 - 10);
+    g.fillText('← Pulley end', mx0 + 22, my0 - 10);
   });
 
   const click = (ev: React.MouseEvent<HTMLCanvasElement>) => {

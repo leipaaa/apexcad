@@ -2,15 +2,16 @@ import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CylinderGeom, EnginePreset, InductionConfig, SimState, ViewOptions } from '../types/engine';
 import {
-  DEG, PHASE_COLORS, chamberHeat, cyclePhase, pinDistance, pistonAlpha, strokeOf,
+  DEG, PHASE_COLORS, chamberHeat, cyclePhase, pinDistance, pistonAlpha, strokeOf, wrap,
 } from '../sim/kinematics';
 import { headDims, kinematics, pocketAt, toBore } from '../sim/valvetrain';
-import { isTurbo } from '../sim/dyno';
-import { part, turboAssembly } from './parts';
+import { part } from './parts';
+import { beltAround, buildCastings, buildFan, type Dims } from './castings';
+import { buildPiping } from './piping';
 import { buildFluids, FLUID_COLORS, type FluidPath } from './fluids';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { createMaterials, gasMaterial, type Materials } from './materials';
-import { convexHull } from './shapes';
+import { castOpacity, createMaterials, dress, gasMaterial, type Materials } from './materials';
+import { armShape, boxUV, slab, toothedShape } from './shapes';
 import { buildTimingDrive, type CamWheel, type DriveLoop } from './timingDrive';
 import { buildValvetrain, type CylFrame } from './valvetrain3D';
 
@@ -22,7 +23,7 @@ interface CylRig {
   frame: THREE.Group; piston: THREE.Group; rod: THREE.Group;
   gas: THREE.Mesh; gasMat: THREE.MeshBasicMaterial;
   intakePort: THREE.Mesh; exhaustPort: THREE.Mesh; inMat: THREE.MeshBasicMaterial; exMat: THREE.MeshBasicMaterial;
-  spark: THREE.Mesh; linerEdges: THREE.LineSegments;
+  spark: THREE.Object3D; linerEdges: THREE.LineSegments;
 }
 
 export interface EngineRig {
@@ -49,25 +50,27 @@ const tmpColor = new THREE.Color();
 
 export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: InductionConfig): EngineRig {
   const mats: Materials = createMaterials();
-  const exhaustTips: THREE.Object3D[] = [];
   const ownMats: THREE.Material[] = [];
   // finish matched to photos of the production engine (src/data/engines.ts → look)
   const look = e.look;
   const finishRough = look.finish === 'crinkle' ? 0.78 : look.finish === 'satin' ? 0.5 : 0.25;
-  const extMat = (color: string, rough = finishRough, metal = 0.35, crinkle = false) => {
+  // `base` = how opaque the part is at the default X-ray setting; the Block opacity slider scales it
+  const extMats: { m: THREE.MeshStandardMaterial; base: number }[] = [];
+  const extMat = (color: string, base: number, rough = finishRough, metal = 0.35) => {
     const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, transparent: true });
-    if (crinkle) { m.bumpMap = crinkleTexture(); m.bumpScale = 3; }
-    ownMats.push(m); extMats.push(m); return m;
+    ownMats.push(m); extMats.push({ m, base }); return m;
   };
-  const extMats: THREE.MeshStandardMaterial[] = [];
   // the studio environment lifts every surface; cast alloy reads right at ~half its paint-chip value
   const cast = new THREE.Color(look.block).multiplyScalar(0.5);
   mats.shell.color.copy(cast); mats.head.color.copy(cast);
   mats.pipeCold.color.set(look.plenum); mats.pipeCold.roughness = finishRough; mats.pipeCold.metalness = 0.45;
-  if (look.finish === 'crinkle' && look.plenum === look.cover) { mats.pipeCold.bumpMap = crinkleTexture(); mats.pipeCold.bumpScale = 3; }
+  if (look.finish === 'crinkle' && look.plenum === look.cover) dress(mats.pipeCold, 'wrinkle', 2.5);
+  else dress(mats.pipeCold, 'sand', 0.8);
+  dress(mats.pipeCharge, 'brushed', 0.3); dress(mats.turbo, 'sand', 1.2)
   const root = new THREE.Group();
   const engine = new THREE.Group();       // mm space
-  engine.scale.setScalar(MM);
+  // the pulley end (−z here) faces the viewer, and the crank then turns clockwise seen from it, as real engines do
+  engine.scale.set(MM, MM, -MM);
   root.add(engine);
 
   const B = e.boreMm, R = B / 2, r = e.strokeMm / 2, L = e.rodMm;
@@ -82,7 +85,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   const camX = heads ? (heads[0].at[0] + heads[1].at[0]) / 2 : 0, camY = heads ? heads[0].at[1] : deck + headH * 0.95;
   const headX = Math.max(1.5 * B, 2 * camX + 0.5 * B);
   const coverH = heads ? Math.max(0.34 * B, Math.max(heads[0].top, heads[1].top) - deck - headH + 0.06 * B) : 0.3 * B;
-  const rearDrive = e.timingDrive === 'chain-rear', flyZ = zGap(rearDrive) * B;
+  const rearDrive = e.timingDrive === 'chain-rear', centreDrive = e.driveAt === 'centre', flyZ = zGap(rearDrive) * B;
   const rows = Math.max(...e.rowOf) + 1;
   const zOf = (row: number) => (row - (rows - 1) / 2) * rowGap;
   const shellGroup = new THREE.Group(), edgeGroup = new THREE.Group(), valveGroup = new THREE.Group();
@@ -102,8 +105,12 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   const mainJ = new THREE.Mesh(new THREE.CylinderGeometry(0.27 * B, 0.27 * B, zMax - zMin, 32).rotateX(Math.PI / 2), mats.steel);
   mainJ.position.z = (zMin + zMax) / 2;
   crank.add(mainJ);
-  const fly = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.55 * B, r + 0.55 * B, 0.1 * B, 64).rotateX(Math.PI / 2), mats.steel);
+  // flywheel: starter ring gear on the rim, lightening holes, crank bolts
+  const flyR = r + 0.55 * B, flyS = toothedShape(e.verticalShaft || e.cylinders === 1 ? 72 : 118, flyR, 0.02 * B, 0.022 * B, 0);
+  for (let i = 0; i < 6; i++) { const a = ((i + 0.5) / 6) * Math.PI * 2, h = new THREE.Path(); h.absarc(Math.cos(a) * flyR * 0.62, Math.sin(a) * flyR * 0.62, flyR * 0.13, 0, Math.PI * 2, true); flyS.holes.push(h); }
+  const fly = new THREE.Mesh(slab(flyS, 0.09 * B), mats.steel);
   fly.position.z = zMax + flyZ;
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035 * B, 0.035 * B, 0.06 * B, 6).rotateX(Math.PI / 2), mats.rocker); bolt.position.set(Math.cos(a) * 0.2 * B, Math.sin(a) * 0.2 * B, 0.06 * B); fly.add(bolt); }
   const tdcMark = new THREE.Mesh(new THREE.BoxGeometry(0.06 * B, 0.3 * B, 0.13 * B), mats.spark);
   tdcMark.position.set(0, r + 0.42 * B, zMax + flyZ);
   crank.add(fly, tdcMark);
@@ -202,8 +209,12 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
     exhaustPort.position.set(es * 0.42 * B, deck + 0.18 * B, 0); exhaustPort.rotation.z = -es * 1.0;
     const gFrame = sFrame.clone(false); gFrame.add(gas, intakePort, exhaustPort);
     if (roofH) gFrame.add(new THREE.Mesh(roofGeo, gasMat)); gasGroup.add(gFrame);
-    const spark = new THREE.Mesh(sparkGeo, mats.spark); spark.position.y = deck + 0.03 * B + roofH * 0.6;
-    frame.add(spark, new THREE.Mesh(plugGeo, mats.rocker));
+    // twin ignition: the two plugs sit fore and aft of the valves
+    const spark = new THREE.Group(); frame.add(spark);
+    for (const z of e.plugsPerCyl === 2 ? [-0.27 * B, 0.27 * B] : [0]) {
+      const sp = new THREE.Mesh(sparkGeo, mats.spark); sp.position.set(0, deck + 0.03 * B + roofH * 0.6, z);
+      const pl = new THREE.Mesh(plugGeo, mats.rocker); pl.position.z = z; spark.add(sp); frame.add(pl);
+    }
 
     const vFrame = sFrame.clone(false); valveGroup.add(vFrame);
     cylFrames.push({ geom: c, frame, vFrame, es });
@@ -221,13 +232,14 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   edgeGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(ccGeo), mats.edge));
 
   // ---------- exterior: block casting, cam covers, coil packs, timing cover, oil pan, front accessory drive ----------
-  const blockMat = extMat('#' + cast.getHexString(), 0.6, 0.5);
-  const coverMat = extMat(look.cover, finishRough, look.finish === 'gloss' ? 0.2 : 0.4, look.finish === 'crinkle');
-  const stripMat = extMat(look.strip ?? look.cover, 0.45, 0.4);
-  const darkMat = extMat('#1c1c1c', 0.55, 0.3);
-  const tcMat = extMat('#1c1c1c', 0.55, 0.3);
-  const coilMat = extMat('#121212', 0.4, 0.2);
-  const alloyMat = extMat('#b9bab6', 0.3, 0.85);
+  const blockMat = dress(extMat('#' + cast.getHexString(), 0.08, 0.75, 0.5), 'sand', 1.4);
+  const coverMat = extMat(look.cover, 0.3, finishRough, look.finish === 'gloss' ? 0.2 : 0.4);
+  if (look.finish === 'crinkle') dress(coverMat, 'wrinkle', 1.5); else if (look.finish === 'satin') dress(coverMat, 'sand', 0.6);
+  const stripMat = dress(extMat(look.strip ?? look.cover, 0.3, 0.45, 0.4), 'brushed', 0.3);
+  const darkMat = extMat('#1c1c1c', 0.4, 0.55, 0.3);
+  const tcMat = dress(extMat('#' + cast.clone().multiplyScalar(0.8).getHexString(), 0.05, 0.6, 0.5), 'sand', 1);
+  const coilMat = extMat('#121212', 0.3, 0.4, 0.2);
+  const alloyMat = extMat('#b9bab6', 0.4, 0.3, 0.85);
   const headW = Math.min(rowGap, B * 1.25) * 0.98;
   const sideGroups = [...new Set(cyls.map(c => (c.bankDeg < 0 ? -1 : 1)))].map(sd => {
     const cs = cyls.filter(c => (c.bankDeg < 0 ? -1 : 1) === sd).sort((p, q) => zOf(p.row) - zOf(q.row));
@@ -237,18 +249,18 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
       w: headX + 2 * (deck + headH) * Math.sin(spread / 2) };
   });
   const rbox = (w: number, h: number, d: number, rad: number, m: THREE.Material) =>
-    new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(rad, w / 2.01, h / 2.01, d / 2.01)), m);
+    new THREE.Mesh(boxUV(new RoundedBoxGeometry(w, h, d, 3, Math.min(rad, w / 2.01, h / 2.01, d / 2.01))), m);
   for (const g of sideGroups) {
     const bank = new THREE.Group(); bank.rotation.z = -g.bBar * DEG; exteriorGroup.add(bank);
     const zc = (g.z0 + g.z1) / 2, len = g.z1 - g.z0 + headW, es = g.sd;
     const base = deck + headH - 0.02 * B;
     // block casting around the bores (water jacket wall), from the crankcase up to the deck
     const blockBot = r + 0.45 * B, blk = rbox(g.w * 0.94, deck - blockBot, len + 0.06 * B, 0.04 * B, blockMat);
-    blk.position.set(0, (deck + blockBot) / 2, zc); bank.add(blk);
+    blk.position.set(0, (deck + blockBot) / 2, zc); if (!look.finned) bank.add(blk);
     // cam / valve cover
     if (e.valvetrain === 'DOHC') {
       for (const x of [-1, 1]) { const hump = rbox(0.62 * B, coverH, len, 0.12 * B, coverMat); hump.position.set(x * (camX + (g.w - headX) / 2), base + coverH / 2, zc); bank.add(hump); }
-      const strip = rbox(Math.max(0.12 * B, 2 * camX - 0.62 * B), coverH * 0.76, len * 0.97, 0.05 * B, stripMat); strip.position.set(0, base + coverH * 0.42, zc); bank.add(strip);
+      const strip = rbox(Math.max(0.12 * B, 2 * camX + g.w - headX - 0.6 * B), coverH * (g.w > headX ? 1.12 : 0.76), len * 0.97, 0.05 * B, stripMat); strip.position.set(0, base + coverH * (g.w > headX ? 0.56 : 0.42), zc); bank.add(strip);
     } else {
       const vc = rbox(g.w * 0.84, 0.3 * B, len, 0.1 * B, coverMat); vc.position.set(0, base + 0.15 * B, zc); bank.add(vc);
     }
@@ -258,183 +270,53 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
       else coil.position.set(0, base + coverH + 0.02 * B, zOf(c.row));
       bank.add(coil);
     }
-    // timing cover over the cam drive at the front of the head and block
-    const tc = rbox(g.w * 0.96, deck + headH + coverH - blockBot, 0.18 * B, 0.05 * B, tcMat);
-    tc.position.set(0, (deck + headH + coverH + blockBot) / 2, rearDrive ? Math.max(g.z1 + headW / 2, zMax) + 0.09 * B : Math.min(g.z0 - headW / 2, zMin) - 0.09 * B); bank.add(tc);
   }
-  const ccW0 = 2 * (r + 0.55 * B);
-  const lowerTc = rbox(ccW0 * 0.96, ccW0 * 0.96, 0.18 * B, 0.05 * B, tcMat); lowerTc.position.set(0, 0, rearDrive ? zMax + 0.09 * B : zMin - 0.09 * B); exteriorGroup.add(lowerTc);
+  const ccW0 = 2 * (r + 0.55 * B), panH = (e.drySump ? 0.26 : 0.6) * B;
+  if (!centreDrive) { const lowerTc = rbox(ccW0 * 0.96, ccW0 * 0.96, 0.18 * B, 0.05 * B, tcMat); lowerTc.position.set(0, 0, rearDrive ? zMax + 0.09 * B : zMin - 0.09 * B); exteriorGroup.add(lowerTc); }
   if (!e.verticalShaft) {
-    const pan = rbox(ccW0 * 0.86, 0.6 * B, (zMax - zMin) * 0.92, 0.08 * B, blockMat);
-    pan.position.set(0, -ccW0 / 2 - 0.28 * B, (zMin + zMax) / 2); exteriorGroup.add(pan);
+    const pan = rbox(ccW0 * 0.86, panH, (zMax - zMin) * 0.92, 0.08 * B, blockMat);
+    pan.position.set(0, -ccW0 / 2 - panH / 2 + 0.02 * B, (zMin + zMax) / 2); exteriorGroup.add(pan);
   }
-  // front accessory drive: crank pulley (turns with the crank), alternator, serpentine belt
-  const pulleyZ = zMin - 0.16 * B - 0.13 * B, pulleyR = 0.5 * B;
+  const pulleyZ = zMin - 0.29 * B, pulleyR = 0.5 * B;
+  const dims: Dims = { e, cyls, B, r, deck, headH, headX, headW, coverH, camX, zMin, zMax, flyZ, rowGap, zOf, rearDrive, cc: ccW0 / 2, panH, pulleyZ, pulleyR, sideGroups };
+  buildCastings(dims, extMat, blockMat, exteriorGroup);
+
+  // ---------- front accessory drive: harmonic balancer on the crank, alternator, water pump, poly-V belt ----------
+  const crankDriven: { obj: THREE.Object3D; ratio: number }[] = [];
+  const belts: ReturnType<typeof beltAround>[] = [];
   const damper = part('damper', B, { Steel: darkMat }) ?? new THREE.Mesh(new THREE.CylinderGeometry(pulleyR, pulleyR, 0.26 * B, 40).rotateX(Math.PI / 2), darkMat);
   damper.position.z = pulleyZ;
   const notch = new THREE.Mesh(new THREE.BoxGeometry(0.06 * B, 0.16 * B, 0.27 * B), alloyMat); notch.position.set(0, pulleyR - 0.08 * B, pulleyZ);
   crank.add(damper, notch);
-  const flat = cyls.every(c => Math.abs(c.bankDeg) >= 80);
-  const altC = flat ? new THREE.Vector2(0, ccW0 / 2 + 0.55 * B) : new THREE.Vector2(-(ccW0 / 2 + 0.55 * B), sideGroups.length > 1 ? 0 : 0.6 * B);
-  const altR = 0.14 * B;
-  const altModel = part('alternator', B, { Alloy: alloyMat, Steel: darkMat });
-  const alt = altModel ?? new THREE.Mesh(new THREE.CylinderGeometry(0.4 * B, 0.4 * B, 0.7 * B, 28).rotateX(Math.PI / 2), alloyMat);
-  alt.position.set(altC.x, altC.y, altModel ? pulleyZ : pulleyZ + 0.4 * B);
-  const altP = new THREE.Mesh(new THREE.CylinderGeometry(altR, altR, 0.2 * B, 6).rotateX(Math.PI / 2), darkMat);
-  altP.position.set(altC.x, altC.y, pulleyZ); exteriorGroup.add(alt, altP);
-  const hull: THREE.Vector2[] = [];
-  for (let i = 0; i < 48; i++) { const a = (i / 48) * Math.PI * 2; hull.push(new THREE.Vector2(Math.cos(a) * (pulleyR + 0.02 * B), Math.sin(a) * (pulleyR + 0.02 * B)), new THREE.Vector2(altC.x + Math.cos(a) * (altR + 0.02 * B), altC.y + Math.sin(a) * (altR + 0.02 * B))); }
-  const beltPts = convexHull(hull).map(p => new THREE.Vector3(p.x, p.y, pulleyZ));
-  exteriorGroup.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(beltPts, true), 120, 0.035 * B, 6, true), coilMat));
-  const altDrive = { obj: altP, ratio: pulleyR / altR };
+  if (!look.race) {
+    const flat = cyls.every(c => Math.abs(c.bankDeg) >= 80), cc = ccW0 / 2;
+    const altC = flat ? new THREE.Vector2(0, cc + 0.55 * B) : new THREE.Vector2(-(cc + 0.55 * B), sideGroups.length > 1 ? 0 : 0.6 * B), altR = 0.14 * B;
+    const altModel = part('alternator', B, { Alloy: alloyMat, Steel: darkMat });
+    const alt = altModel ?? new THREE.Mesh(new THREE.CylinderGeometry(0.4 * B, 0.4 * B, 0.7 * B, 28).rotateX(Math.PI / 2), alloyMat);
+    alt.position.set(altC.x, altC.y, altModel ? pulleyZ : pulleyZ + 0.4 * B); exteriorGroup.add(alt);
+    const pulley = (x: number, y: number, rad: number, spokes: boolean) => {
+      const g = new THREE.Group(); g.position.set(x, y, pulleyZ); exteriorGroup.add(g);
+      g.add(new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, 0.2 * B, 40, 1, spokes).rotateX(Math.PI / 2), alloyMat));
+      if (spokes) for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(2 * rad * 0.98, 0.09 * B, 0.05 * B), alloyMat); b.rotation.z = (i / 3) * Math.PI; g.add(b); }
+      crankDriven.push({ obj: g, ratio: pulleyR / rad });
+      return { x, y, r: rad + 0.004 * B };
+    };
+    // water pump: above the crank, or beside it under a flat engine's alternator
+    const wp = flat ? new THREE.Vector2(cc + 0.35 * B, 0.1 * B) : new THREE.Vector2(sideGroups.length > 1 ? 0 : 0.42 * B, cc + 0.42 * B);
+    const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.3 * B, 0.36 * B, 0.22 * B, 28).rotateX(-Math.PI / 2), alloyMat); pump.position.set(wp.x, wp.y, pulleyZ + 0.2 * B); exteriorGroup.add(pump);
+    belts.push(beltAround([{ x: 0, y: 0, r: pulleyR }, pulley(altC.x, altC.y, altR, false), pulley(wp.x, wp.y, 0.3 * B, true)], pulleyZ, 0.17 * B, 0.022 * B));
+  }
+  const fan = look.fan ? buildFan(dims, extMat, mats.steel, exteriorGroup) : null;
 
-  // ---------- manifolds, turbos, supercharger: every pipe starts and ends on a part ----------
+  // ---------- manifolds, turbos, superchargers ----------
   const toWorld = (bank: number, lx: number, ly: number, z: number) => {
     const b = bank * DEG;
     return new THREE.Vector3(lx * Math.cos(b) + ly * Math.sin(b), -lx * Math.sin(b) + ly * Math.cos(b), z);
   };
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  const tube = (pts: THREE.Vector3[], rad: number, m: THREE.Material, seg = 40) =>
-    new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), seg, rad, 12), m);
-  const cylAlongZ = (rad: number, len: number, m: THREE.Material, at: THREE.Vector3, rTop = rad) => {
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rad, len, 24).rotateX(Math.PI / 2), m);
-    c.position.copy(at); return c;
-  };
-  const turboWheels: THREE.Object3D[] = [];
-  const crankDriven: { obj: THREE.Object3D; ratio: number }[] = [altDrive];
-  const sideOf = (c: CylinderGeom) => (c.bankDeg < 0 ? -1 : 1);
-  const sides = [...new Set(cyls.map(sideOf))].sort();
-  const portY = deck + 0.35 * B, faceX = headX / 2;
-  const topY = deck + headH + coverH + 0.05 * B;
-  const front = zMax + 0.35 * B;                       // +Z end, where throttle bodies and filters sit
-  const turbo = isTurbo(ind.kind);
-  const nTurbo = ind.kind === 'turbo' ? 1 : ind.kind === 'twin-turbo' ? 2 : ind.kind === 'quad-turbo' ? 4 : 0;
-  const throttleBodies: THREE.Vector3[] = [];
-  // Subaru STI: the charge air goes through a top-mount intercooler before the throttle body
-  let tmic: { inlet: THREE.Vector3; outlet: THREE.Vector3 } | null = null;
-  if (look.tmic && turbo) {
-    const top = Math.max(...cyls.map(c => toWorld(c.bankDeg, -(c.bankDeg < 0 ? -1 : 1) * 1.3 * B, deck + 0.6 * B, 0).y));
-    const zc = (zMin + zMax) / 2, len = (zMax - zMin) * 0.8, y = top + 0.75 * B;
-    const core = rbox(2.4 * B, 0.36 * B, len, 0.04 * B, alloyMat); core.position.set(0, y, zc); pipingGroup.add(core);
-    for (let i = 0; i < 9; i++) { const fin = new THREE.Mesh(new THREE.BoxGeometry(2.3 * B, 0.02 * B, 0.02 * B), darkMat); fin.position.set(0, y + 0.19 * B, zc - len / 2 + ((i + 0.5) * len) / 9); pipingGroup.add(fin); }
-    tmic = { inlet: V(-1.1 * B, y, zc + len / 2), outlet: V(1.1 * B, y, zc + len / 2) };
-  }
-
-  const airFilter = (at: THREE.Vector3, dir: THREE.Vector3) => {
-    const model = part('filter', B, { Filter: mats.filter, Rubber: darkMat });
-    if (model) {
-      model.position.copy(at); model.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.clone().normalize());
-      pipingGroup.add(model); return;
-    }
-    const f = new THREE.Mesh(new THREE.CylinderGeometry(0.34 * B, 0.2 * B, 0.55 * B, 24, 1), mats.filter);
-    f.position.copy(at).addScaledVector(dir, 0.27 * B);
-    f.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.clone().normalize());
-    pipingGroup.add(f);
-  };
-
-  for (const side of sides) {
-    const cs = cyls.filter(c => sideOf(c) === side).sort((p, q) => zOf(p.row) - zOf(q.row));
-    const bBar = cs.reduce((a, c) => a + c.bankDeg, 0) / cs.length;
-    const es = side;                                   // exhaust on +es local side, intake on −es
-    const z0 = zOf(cs[0].row), z1 = zOf(cs[cs.length - 1].row);
-
-    // exhaust: one runner per port into a log along the bank
-    const logAt = (z: number) => toWorld(bBar, es * 1.35 * B, deck - 0.05 * B, z);
-    for (const c of cs) {
-      const z = zOf(c.row);
-      pipingGroup.add(tube([toWorld(c.bankDeg, es * (faceX - 0.05 * B), portY, z), toWorld(c.bankDeg, es * (faceX + 0.3 * B), portY - 0.05 * B, z), logAt(z)], 0.1 * B, mats.pipeHot, 16));
-    }
-    pipingGroup.add(tube([logAt(z0 - 0.15 * B), logAt((z0 + z1) / 2), logAt(z1 + 0.15 * B)], 0.17 * B, mats.pipeHot, 24));
-    for (const zEnd of [z0 - 0.15 * B, z1 + 0.15 * B]) {
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.17 * B, 16, 10), mats.pipeHot); cap.position.copy(logAt(zEnd)); pipingGroup.add(cap);
-    }
-    const out = toWorld(bBar, es * 1, 0, 0).sub(toWorld(bBar, 0, 0, 0)).normalize(); // outboard direction (world)
-    const down = new THREE.Vector3(0, -1, 0);
-
-    // intake: plenum along the bank with a runner to every intake port, throttle body at the front
-    const plAt = (z: number) => toWorld(bBar, -es * 1.3 * B, deck + 0.6 * B, z);
-    pipingGroup.add(cylAlongZ(0.27 * B, z1 - z0 + 0.7 * B, mats.pipeCold, plAt((z0 + z1) / 2)));
-    for (const c of cs) {
-      const z = zOf(c.row);
-      pipingGroup.add(tube([toWorld(c.bankDeg, -es * (faceX - 0.05 * B), portY, z), toWorld(c.bankDeg, -es * (faceX + 0.27 * B), portY + 0.12 * B, z), plAt(z)], 0.1 * B, mats.pipeCold, 16));
-    }
-    const tb = plAt(z1 + 0.35 * B + 0.12 * B);
-    pipingGroup.add(cylAlongZ(0.2 * B, 0.24 * B, mats.steel, tb));
-    throttleBodies.push(tb.clone().setZ(tb.z + 0.12 * B));
-
-    // turbos on this side (sequential/parallel sets share the side's log)
-    const sideTurbos = !turbo ? 0 : sides.length === 1 ? nTurbo : Math.max(nTurbo === 1 ? (side === sides[sides.length - 1] ? 1 : 0) : nTurbo / 2, 0);
-    for (let k = 0; k < sideTurbos; k++) {
-      const zt = sideTurbos === 1 ? (z0 + z1) / 2 : z0 + ((z1 - z0) * (k + 0.5)) / sideTurbos;
-      const centre = logAt(zt).addScaledVector(out, 0.75 * B).addScaledVector(down, 0.45 * B);
-      const { group: tg, wheel } = turboAssembly(B, mats);
-      tg.position.copy(centre); turboWheels.push(wheel);
-      pipingGroup.add(tg);
-      // log → turbine inlet (enters the scroll on the engine side)
-      const inlet = centre.clone().addScaledVector(out, -0.34 * B);
-      pipingGroup.add(tube([logAt(zt), logAt(zt).lerp(inlet, 0.5).addScaledVector(down, 0.08 * B), inlet], 0.15 * B, mats.pipeHot, 16));
-      // turbine outlet → downpipe
-      const dp0 = centre.clone().setZ(centre.z - 0.2 * B);
-      pipingGroup.add(tube([dp0, dp0.clone().add(V(0, -0.15 * B, -0.35 * B)), dp0.clone().add(V(0, -0.9 * B, -0.7 * B)), dp0.clone().add(V(0, -1.7 * B, -1.4 * B))], 0.15 * B, mats.pipeHot, 24));
-      tipAt(pipingGroup, dp0.clone().add(V(0, -1.7 * B, -1.4 * B)), exhaustTips);
-      // compressor inlet faces forward with a filter; outlet goes up and over to this side's throttle body
-      const cIn = centre.clone().setZ(centre.z + 0.68 * B);
-      airFilter(cIn.clone().add(V(0, 0, -0.1 * B)), V(0, 0, 1));
-      const cOut = centre.clone().add(V(0, 0.36 * B, 0.36 * B));
-      const tgt = tmic ? tmic.inlet : throttleBodies[throttleBodies.length - 1];
-      pipingGroup.add(tube([cOut, cOut.clone().add(V(0, 0.5 * B, 0.1 * B)), V((cOut.x + tgt.x) / 2, Math.max(topY, tgt.y + 0.5 * B), Math.max(cOut.z, tgt.z) + 0.7 * B), tgt.clone().add(V(0, 0, 0.4 * B)), tgt], 0.13 * B, mats.pipeCharge, 48));
-    }
-    if (!turbo) {
-      // exhaust leaves the rear of the log as a downpipe
-      const end = logAt(z0 - 0.15 * B);
-      pipingGroup.add(tube([end, end.clone().add(V(0, 0, -0.5 * B)), end.clone().addScaledVector(down, 0.9 * B).add(V(0, 0, -0.9 * B)), end.clone().addScaledVector(down, 1.7 * B).add(V(0, 0, -1.4 * B))], 0.15 * B, mats.pipeHot, 24));
-      tipAt(pipingGroup, end.clone().addScaledVector(down, 1.7 * B).add(V(0, 0, -1.4 * B)), exhaustTips);
-      if (sideTurbos === 0 && ind.kind === 'NA') {
-        const t = throttleBodies[throttleBodies.length - 1];
-        pipingGroup.add(tube([t, t.clone().add(V(0, 0, 0.45 * B))], 0.17 * B, mats.pipeCold, 6));
-        airFilter(t.clone().add(V(0, 0, 0.45 * B)), V(0, 0, 1));
-      }
-    }
-    if (sides.length > 1 && turbo && nTurbo === 1 && side !== sides[sides.length - 1]) {
-      // single turbo on a two-bank engine: cross-over from this log to the far side's log
-      const other = cyls.filter(c => sideOf(c) !== side);
-      const ob = other.reduce((a, c) => a + c.bankDeg, 0) / other.length;
-      const zc = z0 - 0.35 * B;
-      pipingGroup.add(tube([logAt(z0 - 0.15 * B), logAt(zc).add(V(0, -0.6 * B, 0)), toWorld(ob, -es * 1.35 * B, deck - 0.05 * B, zc).add(V(0, -0.6 * B, 0)), toWorld(ob, -es * 1.35 * B, deck - 0.05 * B, z0 - 0.15 * B)], 0.14 * B, mats.pipeHot, 40));
-      void front;
-    }
-  }
-
-  if (tmic) for (const t of throttleBodies) {
-    const o = tmic.outlet;
-    pipingGroup.add(tube([o, o.clone().add(V(0, 0, 0.5 * B)), V((o.x + t.x) / 2, (o.y + t.y) / 2, Math.max(o.z, t.z) + 0.6 * B), t.clone().add(V(0, 0, 0.4 * B)), t], 0.13 * B, mats.pipeCharge, 40));
-  }
-  if (ind.kind === 'roots-sc' || ind.kind === 'centrifugal-sc') {
-    // blower on top, fed through a throttle body + filter at the front, discharging into each plenum
-    const zc = (zMin + zMax) / 2, len = (zMax - zMin) * 0.75;
-    const scY = Math.max(...throttleBodies.map(t => t.y)) + 0.95 * B;
-    const scX = throttleBodies.reduce((a, t) => a + t.x, 0) / throttleBodies.length;
-    const sc = new THREE.Group(); sc.position.set(scX, scY, zc);
-    if (ind.kind === 'roots-sc') {
-      sc.add(new THREE.Mesh(new THREE.BoxGeometry(1.2 * B, 0.65 * B, len), mats.compressor));
-      for (const x of [-0.27 * B, 0.27 * B]) {
-        const rotor = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * B, 0.24 * B, len * 1.02, 3).rotateX(Math.PI / 2), mats.steel);
-        rotor.position.set(x, 0.36 * B, 0); sc.add(rotor); crankDriven.push({ obj: rotor, ratio: x > 0 ? 2.2 : -2.2 });
-      }
-      const pulley = cylAlongZ(0.22 * B, 0.12 * B, mats.steel, V(0, 0, len / 2 + 0.1 * B)); sc.add(pulley); crankDriven.push({ obj: pulley, ratio: 2.2 });
-      airFilter(V(scX, scY, zc + len / 2 + 0.2 * B).add(V(0, 0.15 * B, 0)), V(0, 0, 1));
-    } else {
-      const snail = new THREE.Mesh(new THREE.TorusGeometry(0.36 * B, 0.2 * B, 14, 32), mats.compressor); sc.add(snail);
-      const wheel = cylAlongZ(0.28 * B, 0.12 * B, mats.steel, V(0, 0, 0.05 * B), 0.12 * B); sc.add(wheel); crankDriven.push({ obj: wheel, ratio: 12 });
-      sc.position.z = zMax + 0.4 * B;
-      airFilter(V(scX, scY, zMax + 0.7 * B), V(0, 0, 1));
-    }
-    pipingGroup.add(sc);
-    for (const t of throttleBodies) {
-      const o = sc.position.clone().add(V(0, -0.3 * B, 0));
-      pipingGroup.add(tube([o, V((o.x + t.x) / 2, o.y - 0.2 * B, (o.z + t.z) / 2 + 0.3 * B), t.clone().add(V(0, 0, 0.4 * B)), t], 0.13 * B, mats.pipeCharge, 32));
-    }
-  }
+  const pipes = buildPiping(dims, ind, mats, extMat, pipingGroup, ownMats);
+  crankDriven.push(...pipes.driven); for (const b of pipes.belts) pipingGroup.add(b.mesh); for (const b of belts) exteriorGroup.add(b.mesh); belts.push(...pipes.belts);
+  for (const b of belts) ownMats.push(b.mat);
 
   // ---------- timing drive at the end of the engine where the factory put it ----------
   let drive: ReturnType<typeof buildTimingDrive> | null = null;
@@ -451,8 +333,16 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
       const all = g.cs.flatMap(c => world(c.index)).sort((p, q) => (p.x - q.x) * Math.cos(g.bBar * DEG) - (p.y - q.y) * Math.sin(g.bBar * DEG));
       const wheels = all.length > 1 && Math.hypot(all[0].x - all[all.length - 1].x, all[0].y - all[all.length - 1].y) > 1 ? [all[0], all[all.length - 1]] : [all[0]];
       const end = rearDrive ? Math.max(g.z1 + headW / 2, zMax) : Math.min(g.z0 - headW / 2, zMin);
-      loops.push({ wheels, z: end + (rearDrive ? 1 : -1) * (0.05 + 0.08 * i) * B, shaftTo: rearDrive ? g.z1 : g.z0 });
+      if (centreDrive) loops.push({ wheels, z: (i - 0.5) * 0.1 * B, shaftTo: (i - 0.5) * 0.1 * B });
+      else loops.push({ wheels, z: end + (rearDrive ? 1 : -1) * (0.05 + 0.08 * i) * B, shaftTo: rearDrive ? g.z1 : g.z0 });
     });
+    // timing covers: a web from the crank out to the cam wheels; a drive in the middle of the engine runs inside the block
+    if (!centreDrive) for (const [i, { wheels }] of loops.entries()) {
+      const gap = wheels.length > 1 ? Math.hypot(wheels[0].x - wheels[1].x, wheels[0].y - wheels[1].y) : Infinity;
+      const rad = Math.min(0.52 * B, 0.47 * gap, Math.hypot(wheels[0].x, wheels[0].y) / 1.5) + 0.13 * B, g = sideGroups[Math.min(i, sideGroups.length - 1)], ohv = e.valvetrain === 'OHV';
+      const cover = new THREE.Mesh(boxUV(slab(armShape([[0, 0, 0.42 * ccW0], ...wheels.map(w => [w.x, w.y, rad] as [number, number, number])]), 0.18 * B)), tcMat);
+      cover.position.z = rearDrive ? Math.max(g.z1 + headW / 2, zMax) + 0.09 * B : Math.min(ohv ? zMin : g.z0 - headW / 2, zMin) - 0.09 * B; exteriorGroup.add(cover);
+    }
     drive = buildTimingDrive(e, loops, mats, hw);
     valveGroup.add(drive.group);
   }
@@ -463,7 +353,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   let sump: THREE.Mesh | null = null;
   if (!e.verticalShaft) {
     const oil = (pts: THREE.Vector3[], gravity = false) => fluidPaths.push({ pts, fluid: 'oil', gravity });
-    const panBot = -ccW0 / 2 - 0.58 * B, oilY = panBot + 0.24 * B;
+    const panBot = -ccW0 / 2 - panH + 0.02 * B, oilY = panBot + 0.4 * panH;
     const zc = (zMin + zMax) / 2, gx = -(r + 0.42 * B), gy = -0.15 * B;
     // pickup in the sump → crank-driven pump at the front → main oil gallery along the block
     oil([V(0, oilY - 0.1 * B, zc), V(0, oilY - 0.08 * B, zMin + 0.35 * B), V(0, -r - 0.25 * B, zMin + 0.05 * B), V(gx * 0.7, gy - 0.25 * B, zMin + 0.12 * B), V(gx, gy, zMin + 0.25 * B), V(gx, gy, zMax - 0.2 * B)]);
@@ -491,7 +381,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
     }
     // coolant: front water pump → jacket hugging every bore on both sides → up into the head → forward to the thermostat
     const pump = V(0, r * 0.7, zMin - 0.25 * B), jr = R + 0.17 * B, yj = deck - 0.4 * B;
-    for (const g of sideGroups) for (const sg of [-1, 1]) {
+    if (!look.finned) for (const g of sideGroups) for (const sg of [-1, 1]) {
       const pts = [pump, toWorld(g.bBar, sg * jr, yj - 0.2 * B, zMin + 0.05 * B)];
       for (const c of g.cs) {
         const zc2 = zOf(c.row);
@@ -516,7 +406,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   fluidGroup.add(fluids.group);
 
   // ---------- stand + grid ----------
-  if (e.verticalShaft) engine.rotation.x = -Math.PI / 2;
+  if (e.verticalShaft) engine.rotation.x = Math.PI / 2;
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(engine);
   const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
@@ -530,7 +420,15 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   const baseW = Math.max(size.x, 1) * 0.9, baseL = Math.max(size.z, 1) * 1.1;
   const base = new THREE.Mesh(new THREE.BoxGeometry(baseW, 0.05, baseL), standMat);
   base.position.set(centre.x, floorY + 0.025, centre.z);
-  standGroup.add(base, post(centre.x, box.min.z - 0.05), post(centre.x, box.max.z + 0.05));
+  standGroup.add(base);
+  if (e.verticalShaft) standGroup.add(post(centre.x, box.min.z - 0.05), post(centre.x, box.max.z + 0.05));
+  else {
+    // engine stand: one upright behind the flywheel, with a crossbar and two arms bolted to the bellhousing flange
+    const z = -(zMax + flyZ + 0.75 * B) * MM, h = -floorY + 0.03, arm = flyR * 1.06 * MM, reach = (flyZ + 0.75 * B) * MM;
+    const bar = (w: number, hh: number, d: number, x: number, y: number, zz: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), standMat); m.position.set(x, y, zz); standGroup.add(m); };
+    bar(0.06, h, 0.06, 0, floorY + h / 2, z); bar(2 * arm + 0.04, 0.05, 0.05, 0, 0, z);
+    for (const s of [-1, 1]) bar(0.035, 0.035, reach, s * arm, 0, z + reach / 2);
+  }
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), mats.floor);
   floor.position.set(centre.x, floorY + 0.001, centre.z);
   floor.receiveShadow = true;
@@ -545,7 +443,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   });
 
   // ---------- per-frame update (allocation-free) ----------
-  let turboOmega = 0;
+  let turboOmega = 0, turned = 0, last = 0;
   const update = (s: SimState, dt: number) => {
     const th = s.theta;
     crank.rotation.z = -th * DEG;
@@ -558,9 +456,12 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
     const target = s.rpm < 50 ? 0 : 6 + 70 * s.boostBar + 30 * (s.rpm / e.redline);
     turboOmega += (target - turboOmega) * Math.min(1, dt * sim * (target > turboOmega ? 1.5 : 2.5));
     if (turboOmega < 0.05) turboOmega = 0;
-    for (const w of turboWheels) w.rotation.z += turboOmega * dt * sim;
-    // superchargers are belt-driven: locked to the crank
-    for (const d of crankDriven) d.obj.rotation.z = -th * DEG * d.ratio;
+    for (const w of pipes.wheels) w.rotation.z += turboOmega * dt * sim;
+    // accessories and superchargers are belt-driven: locked to the crank, whose travel is kept unwrapped so ratios stay exact
+    turned += wrap(th - last + 360, 720) - 360; last = th;
+    for (const d of crankDriven) d.obj.rotation.z = -turned * DEG * d.ratio;
+    for (const b of belts) b.move(-turned * DEG * pulleyR);
+    if (fan) fan.rotation.y = turned * DEG * 0.9;
     vt?.update(s);
     if (valveGroup.visible) drive?.update(s);
     for (const [ri, rig] of rigs.entries()) {
@@ -596,20 +497,16 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   const setView = (v: ViewOptions) => {
     shellGroup.visible = v.mode === 'xray' || v.mode === 'solid' || v.mode === 'wire';
     edgeGroup.visible = v.mode !== 'open';
-    const solid = v.mode === 'solid';
-    for (const m of [mats.shell, mats.head]) {
-      m.opacity = solid ? 1 : v.mode === 'wire' ? 0.04 : m === mats.head ? 0.12 : 0.14;
-      m.depthWrite = solid;
-      m.needsUpdate = true;
-    }
+    const see = (m: THREE.MeshStandardMaterial, base: number) => {
+      m.opacity = v.mode === 'solid' ? 1 : v.mode === 'wire' ? 0.05 : castOpacity(base, v.block);
+      m.visible = m.opacity > 0.002; m.depthWrite = m.opacity > 0.97; m.needsUpdate = true;
+    };
+    see(mats.shell, 0.14); see(mats.head, 0.12);
     for (const m of allMats()) if ('wireframe' in m && !(m instanceof THREE.MeshBasicMaterial)) (m as THREE.MeshStandardMaterial).wireframe = v.mode === 'wire';
     exteriorGroup.visible = v.mode !== 'open';
-    for (const m of extMats) {
-      m.opacity = solid ? 1 : v.mode === 'wire' ? 0.04 : m === coverMat || m === stripMat ? 0.3 : m === blockMat ? 0.07 : m === tcMat ? 0.05 : 0.22;
-      m.depthWrite = solid; m.needsUpdate = true;
-    }
+    for (const x of extMats) see(x.m, x.base);
     gasGroup.visible = v.gas;
-    fluidGroup.visible = v.fluids && v.mode !== 'solid'; // internal passages: shown when you can see inside
+    fluidGroup.visible = v.fluids && v.mode !== 'solid' && (v.mode !== 'xray' || v.block < 0.9); // internal passages: shown when you can see inside
     valveGroup.visible = v.valvetrain;
     pipingGroup.visible = v.piping;
     standGroup.visible = v.stand;
@@ -639,27 +536,16 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
       if (m.geometry) m.geometry.dispose();
     });
     for (const m of allMats()) m.dispose();
-    fluids.dispose();
+    fluids.dispose(); for (const b of belts) b.tex.dispose();
   };
 
   return { root, pickables, size, centre, cylinderWorld, camView, update, setView, setActive, dispose,
-    thermal: { hot: [mats.pipeHot, mats.turbo], charge: [mats.pipeCharge], tips: exhaustTips } };
+    thermal: { hot: [mats.pipeHot, mats.turbo, ...pipes.hot], charge: [mats.pipeCharge], tips: pipes.tips } };
 }
 
 const _red = new THREE.Color('#EF4444');
 const _amberHot = new THREE.Color('#FFB020');
 const _exHot = new THREE.Color('#FF8A3D');
-
-let crinkle: THREE.DataTexture | null = null;
-/** Wrinkle-paint bump map (crinkle-finish cam covers), shared by every build. */
-function crinkleTexture() {
-  if (crinkle) return crinkle;
-  const n = 128, d = new Uint8Array(n * n * 4);
-  for (let i = 0; i < n * n; i++) { const v = 90 + Math.random() * 120; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; }
-  crinkle = new THREE.DataTexture(d, n, n);
-  crinkle.wrapS = crinkle.wrapT = THREE.RepeatWrapping; crinkle.repeat.set(3, 3); crinkle.needsUpdate = true;
-  return crinkle;
-}
 
 /** Flywheel offset from the block, in bores: a rear timing drive sits in between. */
 const zGap = (rear: boolean) => (rear ? 0.28 : 0.1);

@@ -61,6 +61,7 @@ export interface EnginePreset {
   /** Electric architecture; piston engines and rotaries leave it out. */
   architecture?: 'ev-eesm' | 'ev-2speed';
   plugsPerCyl?: 1 | 2;
+  drySump?: boolean;
   /** Where a gear-driven valvetrain sits: the front of the block, or a gear in the middle of the crank. */
   driveAt?: 'centre';
   /** Same engine in other states of tune (this one included); eraLabel names each on the switch. */

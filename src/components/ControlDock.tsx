@@ -19,7 +19,7 @@ interface Props {
 
 const INDUCTIONS: [InductionKind, string][] = [
   ['NA', 'Naturally aspirated'], ['turbo', 'Single turbo'], ['twin-turbo', 'Twin turbo'], ['quad-turbo', 'Quad turbo'],
-  ['roots-sc', 'Roots supercharger'], ['centrifugal-sc', 'Centrifugal supercharger'],
+  ['roots-sc', 'Roots supercharger'], ['twin-screw-sc', 'Twin-screw supercharger'], ['centrifugal-sc', 'Centrifugal supercharger'],
 ];
 
 export function Seg<T extends string | number>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange(v: T): void; label: string }) {
@@ -49,7 +49,7 @@ export function Pedal({ down, setPedal, compact }: { down: boolean; setPedal(d: 
 }
 
 export default function ControlDock(p: Props) {
-  const toggle = (key: keyof Omit<ViewOptions, 'mode'>, label: string, disabled = false) => (
+  const toggle = (key: keyof Omit<ViewOptions, 'mode' | 'block'>, label: string, disabled = false) => (
     <label className={`chk ${disabled ? 'off' : ''}`}>
       <input type="checkbox" checked={p.view[key]} disabled={disabled} onChange={ev => p.setView({ ...p.view, [key]: ev.target.checked })} />
       <span>{label}</span>
@@ -77,9 +77,9 @@ export default function ControlDock(p: Props) {
             <input type="range" className="vol" min={0} max={1} step={0.01} value={p.volume} onChange={ev => p.setVolume(+ev.target.value)} aria-label="Volume" disabled={!p.audioOn} />
           </div>
           {gb && (
-            <div className="gears" title={`${gb.label} · keys Q / E, N for neutral`}>
+            <div className="gears" title={`${gb.label} · keys Q / E${p.engine.electric ? '' : ', N for neutral'}`}>
               <span>Gear</span>
-              <Seg label="Gear" value={p.gear} onChange={p.shift} options={[[0, 'N'], ...gb.ratios.map((_, i) => [i + 1, String(i + 1)] as [number, string])]} />
+              <Seg label="Gear" value={p.gear} onChange={p.shift} options={[...(p.engine.electric ? [] : [[0, 'N'] as [number, string]]), ...gb.ratios.map((_, i) => [i + 1, String(i + 1)] as [number, string])]} />
             </div>
           )}
         </div>
@@ -102,11 +102,15 @@ export default function ControlDock(p: Props) {
         <h3>Show</h3>
         <div className="checks">
           {toggle('gas', p.engine.electric ? 'Phase current glow' : 'Gas and spark')}
-          {!p.engine.electric && !p.engine.rotary && !p.engine.verticalShaft && toggle('fluids', 'Oil and coolant flow')}
+          {!p.engine.electric && !p.engine.rotary && !p.engine.verticalShaft && toggle('fluids', p.engine.look.finned ? 'Oil flow' : 'Oil and coolant flow')}
           {!p.engine.rotary && toggle('valvetrain', p.engine.electric ? 'Reduction gears' : 'Cams and springs')}
-          {toggle('piping', p.engine.electric ? 'Inverter and HV cables' : 'Turbo and piping')}
+          {toggle('piping', p.engine.electric ? 'Inverter and HV cables' : 'Intake, exhaust and turbos')}
           {toggle('stand', 'Stand and floor')}
         </div>
+        <label className="field">
+          <span>Block opacity <output className="num">{Math.round((p.view.mode === 'solid' ? 1 : p.view.block) * 100)}%</output></span>
+          <input type="range" min={0} max={1} step={0.01} value={p.view.mode === 'solid' ? 1 : p.view.block} onChange={ev => p.setView({ ...p.view, mode: 'xray', block: +ev.target.value })} />
+        </label>
       </section>
 
       <Tuning {...p} />
@@ -114,7 +118,7 @@ export default function ControlDock(p: Props) {
       {p.engine.electric ? (
         <section>
           <h3>Drive unit</h3>
-          <p className="muted dock-note">Electric: no induction to tune. Full torque from 0 rpm, the inverter limits current; above base speed it holds constant power.</p>
+          <p className="muted dock-note">Electric: no induction to tune. {p.engine.electric.rotor === 'eesm' ? 'The rotor is a wound electromagnet, fed with DC through slip rings and carbon brushes: no magnets and no rare earths.' : 'Full torque from 0 rpm, the inverter limits current; above base speed it holds constant power.'}</p>
         </section>
       ) : (
       <section>
@@ -143,10 +147,22 @@ const BOXES: BoxId[] = ['factory', 'hothatch', 'gt', 'superbike', 'diesel', 'mow
 function Tuning(p: Props) {
   const [tab, setTab] = useState<'drive' | 'ecu' | 'exhaust'>('drive');
   const e = p.engine, t = p.tune, set = (patch: Partial<Tune>) => p.setTune({ ...t, ...patch });
+  const brake = (
+    <button className="btn" onPointerDown={ev => { ev.currentTarget.setPointerCapture(ev.pointerId); p.setBrake(true); }}
+      onPointerUp={() => p.setBrake(false)} onPointerCancel={() => p.setBrake(false)} title="Hold to brake (B)">Brake <kbd>B</kbd></button>
+  );
   if (e.electric) return (
     <section>
-      <h3>Drivetrain <span className="tag">{BOX_LABEL.ev}</span></h3>
-      <p className="muted dock-note">The motor drives the wheels through one fixed reduction: no clutch, full torque from 0 rpm, regen on lift-off. Floor it from a stop to time 0–100 km/h.</p>
+      <h3>Drivetrain <span className="tag">{e.electric.gears ? 'Road load, 2-speed' : BOX_LABEL.ev}</span></h3>
+      {e.electric.soundModes && <Seg<Tune['evSound']> label="Drive sound" value={t.evSound} onChange={evSound => set({ evSound })} options={[[0, 'Comfort'], [1, 'Sport'], [2, 'Eco Pro']]} />}
+      {e.electric.gears && <div className="checks two">
+        <label className="chk"><input type="checkbox" checked={t.autoShift} onChange={ev => set({ autoShift: ev.target.checked })} /><span>Auto-shift</span></label>
+        <label className="chk"><input type="checkbox" checked={t.launchOn} onChange={ev => set({ launchOn: ev.target.checked })} /><span>Launch Control</span></label>
+      </div>}
+      <div className="row">{brake}</div>
+      <p className="muted dock-note">{e.electric.gears ? 'Floor it from a stop: the planetary set starts in 1st (carrier held) and locks solid for 2nd.'
+        : e.electric.rotor === 'eesm' ? 'Lift off and the rotor field switches off, so it coasts freely. The brake switches it back on to regenerate. Eco Pro is silent.'
+        : 'The motor drives the wheels through one fixed reduction: no clutch, full torque from 0 rpm, regen on lift-off. Floor it from a stop to time 0–100 km/h.'}</p>
     </section>
   );
   const factory = defaultTune(e);
@@ -199,8 +215,7 @@ function Tuning(p: Props) {
               </label>
             )}
             <div className="row">
-              <button className="btn" onPointerDown={ev => { ev.currentTarget.setPointerCapture(ev.pointerId); p.setBrake(true); }}
-                onPointerUp={() => p.setBrake(false)} onPointerCancel={() => p.setBrake(false)} title="Hold to brake (B)">Brake <kbd>B</kbd></button>
+              {brake}
               <button className="btn" onClick={p.clutchKick} title="Kick the clutch (C)">Clutch kick <kbd>C</kbd></button>
             </div>
           </>}

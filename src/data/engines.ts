@@ -386,7 +386,7 @@ const BASE: EnginePreset[] = [
     stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Lucas mechanical injection, eight open trumpets',
     firingOrder: [1, 8, 3, 6, 4, 5, 2, 7], ...splitBanks(8, -45, 45, 0.28),
     numberingNote: 'Cosworth convention: cylinders 1–4 on the right bank, 5–8 on the left. Flat-plane crank, bank-alternating 90° firing.',
-    peakHp: 510, peakHpRpm: 11200, peakNm: 355, peakNmRpm: [8800, 8800], redline: 11400, idle: 1800,
+    peakHp: 510, peakHpRpm: 11200, peakNm: 355, peakNmRpm: [8800, 8800], redline: 11400, idle: 1800, drySump: true,
   },
   {
     // Porsche Type 912 (917K, 4.5): 4,494 cm³, 85 × 66 mm, 10.5:1, 580 PS @ 8,400, 510 Nm, valves 47.5 / 40.5 mm, two plugs per
@@ -404,7 +404,7 @@ const BASE: EnginePreset[] = [
     firingOrder: [1, 9, 5, 12, 3, 8, 6, 10, 2, 7, 4, 11],
     bankOf: Array.from({ length: 12 }, (_, i) => (i < 6 ? -90 : 90)), rowOf: Array.from({ length: 12 }, (_, i) => (i % 6) * 1.16 + (i % 6 > 2 ? 0.7 : 0) + (i < 6 ? 0 : 0.2)),
     numberingNote: 'Cylinders 1–6 on one bank, 7–12 opposite (1 faces 7). Opposite pistons share a crankpin: a 180° V12, not a boxer.',
-    peakHp: 572, peakHpRpm: 8400, peakNm: 510, peakNmRpm: [6600, 6600], redline: 8700, idle: 1100, plugsPerCyl: 2, driveAt: 'centre',
+    peakHp: 572, peakHpRpm: 8400, peakNm: 510, peakNmRpm: [6600, 6600], redline: 8700, idle: 1100, plugsPerCyl: 2, drySump: true, driveAt: 'centre',
   },
 ];
 

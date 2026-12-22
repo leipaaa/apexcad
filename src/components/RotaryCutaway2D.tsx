@@ -1,13 +1,13 @@
 import type { EnginePreset } from '../types/engine';
 import { PHASE_COLORS } from '../sim/kinematics';
-import { flankPoint, faceStroke, housingPoint, rotorPose, rotorShaft } from '../sim/rotary';
+import { flankPoint, faceStroke, housingPoint, plugXs, rotorPose, rotorShaft, sinceFire } from '../sim/rotary';
 import { FONT, SANS, useCanvas } from './useCanvas';
 
 const LABEL = { intake: 'Intake', compression: 'Compression', power: 'Power', exhaust: 'Exhaust' } as const;
 
 /**
  * Section through one rotor: epitrochoid housing, the three chambers coloured by stroke, the rotor turning at ⅓
- * shaft speed on its eccentric, spark plugs on top, intake (side) and exhaust (peripheral) ports at the bottom.
+ * shaft speed on its eccentric, spark plugs on top, intake and exhaust ports at the bottom.
  */
 export default function RotaryCutaway2D({ engine: e, rotor }: { engine: EnginePreset; rotor: number }) {
   const g = e.rotary!;
@@ -15,7 +15,7 @@ export default function RotaryCutaway2D({ engine: e, rotor }: { engine: EnginePr
     const k = Math.min((w - 16) / (2 * (g.genRadiusMm + g.eccMm) + 20), (h - 40) / (2 * (g.genRadiusMm - g.eccMm) + 70));
     const cx = w / 2, cy = 8 + (g.genRadiusMm - g.eccMm + 34) * k;
     const X = (x: number) => cx + x * k, Y = (y: number) => cy - y * k;
-    const pose = rotorPose(g, rotorShaft(s.theta, rotor));
+    const pose = rotorPose(g, rotorShaft(g, s.theta, rotor));
     // chambers
     for (let i = 0; i < 3; i++) {
       const { stroke } = faceStroke(pose, i);
@@ -37,8 +37,8 @@ export default function RotaryCutaway2D({ engine: e, rotor }: { engine: EnginePr
     c.strokeStyle = '#F59E0B'; c.lineWidth = 2; c.beginPath(); c.moveTo(X(0), Y(0)); c.lineTo(X(pose.cx), Y(pose.cy)); c.stroke(); // eccentric
     for (const [x, y] of pose.apex) { c.fillStyle = '#f2f2f0'; c.beginPath(); c.arc(X(x), Y(y), 2.5, 0, Math.PI * 2); c.fill(); }
     // spark plugs (top), ports (bottom)
-    const since = (((s.theta - rotor * 180) % 360) + 360) % 360, spark = s.running && s.rpm > 50 && since < 25;
-    for (const px of [-0.16, 0.16]) {
+    const since = sinceFire(g, s.theta, rotor), spark = s.running && s.rpm > 50 && since < 25;
+    for (const px of plugXs(g)) {
       const x = X(px * g.genRadiusMm), y = Y(g.genRadiusMm - g.eccMm);
       c.fillStyle = spark ? '#FFB020' : '#5a5a5a'; c.fillRect(x - 3, y - 14, 6, 12);
       if (spark) { c.fillStyle = 'rgba(255,176,32,0.5)'; c.beginPath(); c.arc(x, y + 2, 6, 0, Math.PI * 2); c.fill(); }
@@ -50,7 +50,7 @@ export default function RotaryCutaway2D({ engine: e, rotor }: { engine: EnginePr
     // readout
     const top = faceStroke(pose, [0, 1, 2].reduce((b, i) => (faceStroke(pose, i).phase > 135 && faceStroke(pose, i).phase <= 270 ? i : b), 0));
     c.font = `11px ${FONT}`; c.fillStyle = '#A8A29E';
-    c.fillText(`rotor ${((pose.a * 180) / Math.PI % 360).toFixed(0).padStart(3)}° · shaft ${(rotorShaft(s.theta, rotor) % 360).toFixed(0).padStart(3)}°`, cx, h - 8);
+    c.fillText(`rotor ${((pose.a * 180) / Math.PI % 360).toFixed(0).padStart(3)}° · shaft ${(((rotorShaft(g, s.theta, rotor) % 360) + 360) % 360).toFixed(0).padStart(3)}°`, cx, h - 8);
     c.font = `600 13px ${SANS}`; c.fillStyle = PHASE_COLORS[top.stroke];
     c.fillText(spark ? 'Spark' : `${LABEL[top.stroke]} stroke on top face`, cx, h - 22);
   });

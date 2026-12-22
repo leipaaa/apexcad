@@ -35,7 +35,7 @@ for (const e of ENGINES.flatMap(x => x.eras ?? [x])) {
   }
   if (e.electric) {
     const d = sweep(e, null);
-    check(Math.abs(d.maxHp - e.peakHp) / e.peakHp < 0.06, `${e.id} peak hp ${d.maxHp.toFixed(0)} vs ${e.peakHp}`);
+    check(Math.abs(d.maxHp - e.peakHp) / e.peakHp < 0.03, `${e.id} peak hp ${d.maxHp.toFixed(0)} vs ${e.peakHp}`);
     check(Math.abs(d.maxNm - e.peakNm) / e.peakNm < 0.02, `${e.id} peak Nm`);
     continue;
   }
@@ -56,7 +56,7 @@ for (const e of ENGINES.flatMap(x => x.eras ?? [x])) {
     if (!e.twoStroke) check(Math.min(dd, 360 - dd) < 1e-6, `${e.id} phase/geometry mismatch`);
   }
   const d = sweep(e, null);
-  check(Math.abs(d.maxHp - e.peakHp) / e.peakHp < 0.06, `${e.id} peak hp ${d.maxHp.toFixed(0)} vs ${e.peakHp}`);
+  check(Math.abs(d.maxHp - e.peakHp) / e.peakHp < 0.03, `${e.id} peak hp ${d.maxHp.toFixed(0)} vs ${e.peakHp}`);
   check(Math.abs(d.maxNm - e.peakNm) / e.peakNm < 0.02, `${e.id} peak Nm ${d.maxNm.toFixed(0)} vs ${e.peakNm}`);
 }
 // crankpins: engines whose opposed cylinders share a throw must come out that way from the firing order

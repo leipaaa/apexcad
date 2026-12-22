@@ -73,11 +73,11 @@ export function buildTimingDrive(e: EnginePreset, loops: DriveLoop[], mats: Mate
     for (let i = 0; i <= 180; i++) { const a = (i / 180) * Math.PI * 2, near = Math.abs(wrap(a + Math.PI / pads, (2 * Math.PI) / pads) - Math.PI / pads), v = at(rim * (near < vane ? 0.84 : 0.48), a + rest); if (i) hub.lineTo(v.x, v.y); else hub.moveTo(v.x, v.y); }
     const hubMat = w.side === 'in' ? mats.hubIn : w.side === 'ex' ? mats.hubEx : mats.steel;
     const h = mesh(slab(hub, W * 1.35), hubMat, z, w.x, w.y);
-    const mark = mesh(new THREE.BoxGeometry(rim * 0.42, rim * 0.07, W * 0.2).translate(rim * 0.24, 0, 0), mats.spark, 0); h.add(mark); mark.position.z = Math.sign(z - shaftTo) * W * 0.72;
-    const bolt = mesh(new THREE.CylinderGeometry(rim * 0.2, rim * 0.2, W * 0.5, 6).rotateX(Math.PI / 2), mats.steel, 0); h.add(bolt); bolt.position.z = Math.sign(z - shaftTo) * W * 0.8;
+    const mark = mesh(new THREE.BoxGeometry(rim * 0.42, rim * 0.07, W * 0.2).translate(rim * 0.24, 0, 0), mats.spark, 0); h.add(mark); mark.position.z = (Math.sign(z - shaftTo) || -1) * W * 0.72;
+    const bolt = mesh(new THREE.CylinderGeometry(rim * 0.2, rim * 0.2, W * 0.5, 6).rotateX(Math.PI / 2), mats.steel, 0); h.add(bolt); bolt.position.z = (Math.sign(z - shaftTo) || -1) * W * 0.8;
     hubs.push({ o: h, k, side: w.side });
     const len = Math.abs(shaftTo - z);
-    mesh(new THREE.CylinderGeometry(0.09 * B, 0.09 * B, len, 20).rotateX(Math.PI / 2), mats.cam, (z + shaftTo) / 2, w.x, w.y);
+    if (len) mesh(new THREE.CylinderGeometry(0.09 * B, 0.09 * B, len, 20).rotateX(Math.PI / 2), mats.cam, (z + shaftTo) / 2, w.x, w.y);
   };
 
   for (const { wheels, z, shaftTo } of loops) {

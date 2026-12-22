@@ -44,6 +44,7 @@ export default function TelemetryStrip({ engine: e, s, tune }: Props) {
     ['Torque', s.torqueNm.toFixed(0), 'Nm'],
     ['Road speed', spd(s.speedMs), mph ? 'mph' : 'km/h'],
     ['Load', ((Math.abs(s.torqueNm) / e.peakNm) * 100).toFixed(0), '%'],
+    ...(ev.rotor === 'eesm' ? [['Rotor field', (s.exc * 100).toFixed(0), '% DC'] as [string, string, string]] : []),
     ['Elec. freq', ((s.rpm / 60) * (ev.poles / 2)).toFixed(0), 'Hz'],
     ['Battery', ((s.powerHp * 745.7) / ev.volts).toFixed(0), 'A'],
     ['Stator', s.coolantC.toFixed(0), '°C'],
@@ -89,6 +90,7 @@ export default function TelemetryStrip({ engine: e, s, tune }: Props) {
           {s.clutchT > 0 && <span className="flag info">Clutch</span>}
           {s.brake && <span className="flag">Brake</span>}
           {sprintTxt && <span className={`flag ${s.sprintT >= 0 ? 'info' : 'green'}`}>{sprintTxt}</span>}
+          {ev?.rotor === 'eesm' && s.exc < 0.05 && s.speedMs > 1 && <span className="flag info">Coasting, field off</span>}
           {ev && s.torqueNm < -1 && <span className="flag green">Regen</span>}
           {!s.running && <span className="flag">{ev ? 'Inverter off' : 'Engine off'}</span>}
           {s.paused ? <span className="flag info">Paused</span> : s.timeScale < 1 && <span className="flag info">{s.timeScale === 0.25 ? '¼' : `1/${Math.round(1 / s.timeScale)}`} speed</span>}

@@ -44,3 +44,42 @@ export const gasMaterial = () =>
  * 0 hides every casting, 1 makes them all solid.
  */
 export const castOpacity = (base: number, v: number) => (v <= 0.14 ? (base * v) / 0.14 : base + ((1 - base) * (v - 0.14)) / 0.86);
+
+export type Surface = 'wrinkle' | 'sand' | 'brushed' | 'carbon' | 'belt';
+const surfaces = new Map<Surface, THREE.CanvasTexture>();
+/** Procedural surface map drawn once on an offscreen canvas and shared by every build; used as bump and roughness map. */
+export function surface(kind: Surface): THREE.CanvasTexture {
+  const hit = surfaces.get(kind); if (hit) return hit;
+  const n = 256, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d')!, img = g.createImageData(n, n);
+  // tileable value noise with `p` cells across the tile
+  const grid = Array.from({ length: 64 * 64 }, () => Math.random());
+  const noise = (x: number, y: number, p: number) => {
+    const u = (x / n) * p, v = (y / n) * p, i = Math.floor(u), j = Math.floor(v), f = u - i, k = v - j, sm = (t: number) => t * t * (3 - 2 * t);
+    const at = (a: number, b: number) => grid[(b % p) * 64 + (a % p)], a = at(i, j) + (at(i + 1, j) - at(i, j)) * sm(f), b = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * sm(f);
+    return a + (b - a) * sm(k);
+  };
+  const rows = Array.from({ length: n }, () => Math.random());
+  const value = (x: number, y: number) => {
+    // sharp ridges between smooth cells: how wrinkle paint dries
+    if (kind === 'wrinkle') return (1 - Math.abs(2 * (0.6 * noise(x, y, 32) + 0.4 * noise(x, y, 64)) - 1)) ** 2.2;
+    if (kind === 'sand') return 0.45 + 0.3 * Math.random() + 0.25 * noise(x, y, 40);
+    if (kind === 'brushed') return 0.35 + 0.5 * rows[y] + 0.15 * noise(x, y, 8);
+    if (kind === 'belt') return x % 16 < 5 ? 0.25 : 0.75;
+    // 2×2 twill: each tow is a small rounded cylinder, warp and weft lit from different sides
+    const q = 16, i = Math.floor(x / q), j = Math.floor(y / q), warp = (i + j) % 4 < 2, t = ((warp ? x : y) % q) / q;
+    return (warp ? 0.72 : 0.3) * (0.55 + 0.45 * Math.sin(Math.PI * t));
+  };
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const o = (y * n + x) * 4; img.data[o] = img.data[o + 1] = img.data[o + 2] = 255 * value(x, y); img.data[o + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  t.repeat.setScalar(kind === 'carbon' ? 2 : kind === 'belt' ? 1 : 3);
+  surfaces.set(kind, t);
+  return t;
+}
+/** Give a material one of the surfaces above. */
+export function dress(m: THREE.MeshStandardMaterial, kind: Surface, bump: number) {
+  m.bumpMap = m.roughnessMap = surface(kind); m.bumpScale = bump;
+  if (kind === 'carbon') { m.map = surface(kind); m.color.set('#6a6d70'); }
+  return m;
+}

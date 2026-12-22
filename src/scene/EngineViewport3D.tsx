@@ -122,8 +122,8 @@ export default function EngineViewport3D({ engine, cyls, induction, view, active
         // heat: glowing headers / turbine, charge-pipe tint, overrun flames and diesel soot at the outlets
         const th = c.rig.thermal;
         if (th) {
-          glowAt(s.headerC, tmpC);
           for (const mat of th.hot) {
+            glowAt(s.headerC - (mat.userData.cooler ?? 0), tmpC);         // the downpipe runs cooler than the header
             mat.userData.base ??= mat.emissive.clone();
             mat.emissive.copy(mat.userData.base).add(tmpC);
           }
