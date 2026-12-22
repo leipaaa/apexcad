@@ -1,0 +1,314 @@
+import type { CamCard, EnginePreset, TimingDrive, ValvetrainType } from '../types/engine.ts';
+
+const inline = (n: number) => ({ bankOf: Array(n).fill(0), rowOf: Array.from({ length: n }, (_, i) => i) });
+
+/** V/flat engine where cylinders 1..n/2 sit on bank A and the rest on bank B (Ford/Ferrari/Lamborghini style). */
+const splitBanks = (n: number, a: number, b: number, bOffset: number) => {
+  const h = n / 2;
+  return {
+    bankOf: Array.from({ length: n }, (_, i) => (i < h ? a : b)),
+    rowOf: Array.from({ length: n }, (_, i) => (i < h ? i : i - h + bOffset)),
+  };
+};
+
+/** V/flat engine where odd cylinders sit on bank A, even on bank B (GM/Nissan/Subaru style). */
+const alternatingBanks = (n: number, a: number, b: number, bOffset: number) => ({
+  bankOf: Array.from({ length: n }, (_, i) => (i % 2 === 0 ? a : b)),
+  rowOf: Array.from({ length: n }, (_, i) => Math.floor(i / 2) + (i % 2 ? bOffset : 0)),
+});
+
+/** W16: two 15° VR8 blocks at ±45°; inside each VR8 the pistons zig-zag between ±7.5° sub-rows. */
+const w16 = () => {
+  const bankOf: number[] = [], rowOf: number[] = [];
+  for (const side of [-1, 1]) for (let k = 0; k < 8; k++) {
+    bankOf.push(side * 45 + (k % 2 ? 7.5 : -7.5) * side);
+    rowOf.push(k * 0.5 + (side > 0 ? 0.12 : 0));
+  }
+  return { bankOf, rowOf };
+};
+
+const BASE: EnginePreset[] = [
+  {
+    id: 'gcv160', fuelSystem: 'carb', torqueShape: [[1700, 0.9]], sound: { pipeMs: [1.1, 1.1], muffler: 1500, rasp: 0.9, body: 320, lump: 0.25, formants: [520, 1700], sharp: 0.5, drive: 0.6, intake: 0.1, skew: 0, whistle: 0, crackle: 0, lope: 0.35, level: 1.5 }, look: { block: '#8f908c', cover: '#1b1b1b', finish: 'gloss', plenum: '#1b1b1b', coils: 'none' }, name: 'Honda GCV160', car: 'Lawn mower (vertical-shaft)', layout: 'I', configLabel: '1-cyl 4-stroke, air-cooled',
+    cylinders: 1, displacementCc: 160, boreMm: 64, strokeMm: 50, rodMm: 85, compression: 8.5,
+    valvetrain: 'OHC', valvesPerCyl: 2, valvetrainLabel: 'OHC, 2v (belt-driven)',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated',
+    firingOrder: [1], ...inline(1), numberingNote: 'Single cylinder: one power stroke every 720°.',
+    peakHp: 4.4, peakHpRpm: 3600, peakNm: 9.4, peakNmRpm: [2500, 2500], redline: 3600, idle: 1700, verticalShaft: true,
+  },
+  {
+    // Yamaha YZ250 (2019–): 249 cc, 66.4 × 72 mm, reed-valve 2-stroke, Keihin PWK38S, YPVS power valve (8.9–10.6:1).
+    // Yamaha publishes no crank power; 46.1 hp is MXA's 2019 dyno figure. shortcut: 125 mm rod and the gearbox from memory.
+    id: 'yz250', fuelSystem: 'carb', twoStroke: true, pipeRpm: 8000, shake: 1,
+    gearbox: { label: 'YZ250 5-speed', ratios: [2.143, 1.75, 1.444, 1.235, 1.045], final: 12.38, tyreM: 0.33, kg: 185, cd: 0.7, area: 0.65, crr: 0.02, eta: 0.9, shiftS: 0.12 },
+    torqueShape: [[2500, 0.35], [4500, 0.5], [6000, 0.72], [7000, 0.92]],
+    sound: { pipeMs: [1.6, 1.6], muffler: 2600, rasp: 1, body: 380, lump: 0.3, formants: [700, 2600], sharp: 0.9, drive: 0.8, intake: 0.4, skew: 0, whistle: 0, crackle: 0.3, lope: 0.2, level: 1.4 },
+    look: { block: '#7b7c78', cover: '#2a2a2a', finish: 'satin', plenum: '#2a2a2a', coils: 'none' },
+    name: 'Yamaha YZ250', car: 'Yamaha YZ250 motocross (2019–)', layout: 'I', configLabel: '1-cyl 2-stroke, reed valve',
+    cylinders: 1, displacementCc: 249, boreMm: 66.4, strokeMm: 72, rodMm: 125, compression: 8.9,
+    valvetrain: 'OHC', valvesPerCyl: 0, valvetrainLabel: 'No valves: reed intake, transfer + exhaust ports, YPVS power valve',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Keihin PWK38S carburettor, crankcase pumping',
+    firingOrder: [1], ...inline(1), numberingNote: 'Two-stroke: fires every 360°, the expansion chamber "comes on the pipe" near 8,000 rpm.',
+    peakHp: 46.1, peakHpRpm: 8500, peakNm: 40, peakNmRpm: [7600, 7600], redline: 9800, idle: 1600,
+  },
+  {
+    // Harley-Davidson Milwaukee-Eight 114: 1868 cc, 102 × 114.3 mm, 10.5:1, one shared crankpin (fork-and-blade rods).
+    // H-D: 155 Nm @ 3,250 rpm; ~94 hp @ 5,020. shortcut: rod length and overall gear ratios from memory.
+    id: 'm8114', fuelSystem: 'port', shake: 0.75,
+    gearbox: { label: 'Cruiser 6-speed (overall ratios)', ratios: [9.311, 6.454, 4.793, 3.882, 3.307, 2.79], final: 1, tyreM: 0.33, kg: 420, cd: 0.8, area: 0.85, crr: 0.015, eta: 0.9, shiftS: 0.3 },
+    torqueShape: [[1500, 0.75], [2500, 0.92]],
+    sound: { pipeMs: [3.5, 3.9], muffler: 900, rasp: 0.5, body: 110, lump: 0.2, formants: [160, 800], sharp: 0.6, drive: 0.6, intake: 0.3, skew: 0, whistle: 0, crackle: 0.25, lope: 0.45, level: 1.4 },
+    look: { block: '#1e1e1e', cover: '#c9cac6', finish: 'gloss', plenum: '#c9cac6', coils: 'none' },
+    name: 'Harley-Davidson Milwaukee-Eight 114', car: 'Harley-Davidson Softail / Touring (2018–)', layout: 'V', configLabel: '45° V-twin, single crankpin',
+    cylinders: 2, displacementCc: 1868, boreMm: 102, strokeMm: 114.3, rodMm: 190, compression: 10.5,
+    valvetrain: 'OHV', valvesPerCyl: 4, valvetrainLabel: 'OHV pushrod, 4v per cylinder, single cam',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated, sequential port injection',
+    firingOrder: [1, 2], firingIntervals: [405, 315], bankOf: [-22.5, 22.5], rowOf: [0, 0.3],
+    numberingNote: 'Front cylinder = 1. Both rods share one crankpin, so the rear fires 405° after the front and the front 315° later: the uneven "potato" beat.',
+    peakHp: 94, peakHpRpm: 5020, peakNm: 155, peakNmRpm: [3250, 3250], redline: 5500, idle: 900,
+  },
+  {
+    id: 'g16e', fuelSystem: 'dual', torqueShape: [[1500, 0.55], [2000, 0.72], [2500, 0.88]], sound: { pipeMs: [2.6, 2.6], muffler: 1200, rasp: 0.55, body: 190, lump: 0.18, formants: [300, 1250], sharp: 0.45, drive: 0.6, intake: 0.25, skew: 0, whistle: 0.75, crackle: 0.55, lope: 0.1 }, look: { block: '#8c8d89', cover: '#161616', finish: 'satin', strip: '#161616', plenum: '#1c1c1c', coils: 'strip' }, name: 'Toyota G16E-GTS', car: 'Toyota GR Yaris (2020–2024 EU)', layout: 'I', configLabel: 'Inline-3',
+    cylinders: 3, displacementCc: 1618, boreMm: 87.5, strokeMm: 89.7, rodMm: 148, compression: 10.5,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 12v, dual VVT-i',
+    stockInduction: 'turbo', stockBoostBar: 1.6, inductionLabel: 'Single turbo',
+    firingOrder: [1, 2, 3], ...inline(3), numberingNote: 'Cyl 1 at the timing end. Even 240° intervals.',
+    peakHp: 257, peakHpRpm: 6500, peakNm: 360, peakNmRpm: [3000, 4600], redline: 7200, idle: 850,
+  },
+  {
+    // Yamaha YZF-R1 (2015–) CP4: 998 cc, 79 × 50.9 mm, 13.0:1, crossplane crank firing 270-180-90-180 (1-3-2-4).
+    // Yamaha: 200 PS @ 13,500 rpm, 113.3 Nm @ 11,500. shortcut: rod length and gearing from memory.
+    id: 'r1cp4', fuelSystem: 'port', shake: 0.3,
+    gearbox: { label: 'R1 6-speed (quickshifter)', ratios: [2.533, 2.063, 1.762, 1.522, 1.364, 1.269], final: 4.187, tyreM: 0.31, kg: 280, cd: 0.6, area: 0.6, crr: 0.015, eta: 0.92, shiftS: 0.08 },
+    torqueShape: [[4000, 0.6], [6000, 0.72], [8000, 0.82], [10000, 0.95]],
+    sound: { pipeMs: [1.7, 1.7], muffler: 2600, rasp: 0.75, body: 260, lump: 0.1, formants: [420, 1900], sharp: 0.75, drive: 0.6, intake: 0.8, skew: 0, whistle: 0, crackle: 0.5, lope: 0.05, level: 1.15 },
+    look: { block: '#3a3a3a', cover: '#2b2b2b', finish: 'satin', strip: '#1a1a1a', plenum: '#2b2b2b', coils: 'strip' },
+    name: 'Yamaha YZF-R1 CP4', car: 'Yamaha YZF-R1 (2015–)', layout: 'I', configLabel: 'Inline-4 crossplane',
+    cylinders: 4, displacementCc: 998, boreMm: 79, strokeMm: 50.9, rodMm: 92, compression: 13.0,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 16v, finger followers',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated, ram air, YCC-T',
+    firingOrder: [1, 3, 2, 4], firingIntervals: [270, 180, 90, 180], ...inline(4),
+    numberingNote: 'Crossplane crank: pins at 90° steps, so it fires 270-180-90-180 like a V4 and sounds nothing like a flat-plane four.',
+    peakHp: 197, peakHpRpm: 13500, peakNm: 113.3, peakNmRpm: [11500, 11500], redline: 14000, idle: 1300,
+  },
+  {
+    id: 'k20c1', fuelSystem: 'direct', gearbox: { label: 'FK2 Type R 6MT', ratios: [3.625, 2.115, 1.529, 1.125, 0.911, 0.734], final: 3.842, tyreM: 0.3236, kg: 1382, cd: 0.33, area: 2.2, crr: 0.015, eta: 0.9, shiftS: 0.26 }, torqueShape: [[1500, 0.6], [2000, 0.85]], sound: { pipeMs: [2.1, 2.1], muffler: 2100, rasp: 0.65, body: 230, lump: 0.08, formants: [390, 1650], sharp: 0.4, drive: 0.3, intake: 0.3, skew: 0, whistle: 0.55, crackle: 0.15, lope: 0 }, look: { block: '#9a9b97', cover: '#b81d24', finish: 'crinkle', strip: '#141414', plenum: '#1a1a1a', coils: 'strip' }, name: 'Honda K20C1', car: 'Honda Civic Type R (FK2, 2015–2017)', layout: 'I', configLabel: 'Inline-4',
+    cylinders: 4, displacementCc: 1996, boreMm: 86, strokeMm: 85.9, rodMm: 139, compression: 9.8,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 16v, VTEC (exhaust) + dual VTC',
+    stockInduction: 'turbo', stockBoostBar: 1.6, inductionLabel: 'Single mono-scroll turbo',
+    firingOrder: [1, 3, 4, 2], ...inline(4), numberingNote: 'Cyl 1 at the timing (right/passenger) end. Even 180° intervals.',
+    peakHp: 306, peakHpRpm: 6500, peakNm: 400, peakNmRpm: [2500, 4500], redline: 7000, idle: 800, vtec: true,
+  },
+  {
+    // Wikipedia "Toyota S engine", Generation 5: 210 PS @ 7600, 22.0 kgm (216 Nm) @ 6400, 11.5:1, 86 × 86 mm (MT spec).
+    // shortcut: rod length 143 mm is the commonly quoted 3S figure, not from a Toyota spec sheet.
+    id: '3sge', fuelSystem: 'port', torqueShape: [[1000, 0.7], [2500, 0.78], [4000, 0.86], [5200, 0.93]],
+    sound: { pipeMs: [1.9, 1.9], muffler: 2600, rasp: 0.75, body: 240, lump: 0.06, formants: [540, 2500], sharp: 0.75, drive: 0.4, intake: 0.95, skew: 0, whistle: 0, crackle: 0.1, lope: 0.08 },
+    look: { block: '#8f908b', cover: '#141414', finish: 'crinkle', strip: '#141414', plenum: '#b4b5b2', coils: 'strip' },
+    name: 'Toyota 3S-GE BEAMS', car: 'Toyota Altezza RS200 (SXE10, 1998–2005) "Black Top"', layout: 'I', configLabel: 'Inline-4',
+    cylinders: 4, displacementCc: 1998, boreMm: 86, strokeMm: 86, rodMm: 143, compression: 11.5,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 16v, dual VVT-i, titanium valves',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated',
+    firingOrder: [1, 3, 4, 2], ...inline(4), numberingNote: 'Cyl 1 at the timing-belt end. Even 180° intervals.',
+    peakHp: 207, peakHpRpm: 7600, peakNm: 216, peakNmRpm: [6400, 6400], redline: 7800, idle: 750,
+  },
+  {
+    // Mazda 13B-REW (FD3S RX-7): 2 × 654 cc, R = 105 mm, e = 15 mm, rotor width 80 mm, 9.0:1, sequential twin turbos,
+    // 255 PS @ 6500 rpm / 294 Nm @ 5000 rpm for the 1992–95 car (Wikipedia, Mazda Wankel engine).
+    id: '13brew', fuelSystem: 'port', torqueShape: [[1200, 0.5], [2500, 0.72], [3500, 0.88], [4200, 0.95]],
+    gearbox: { label: 'FD RX-7 5-speed', ratios: [3.483, 2.015, 1.391, 1.0, 0.719], final: 4.1, tyreM: 0.315, kg: 1260, cd: 0.29, area: 1.8 },
+    sound: { pipeMs: [1.5, 1.5], muffler: 2300, rasp: 1, body: 320, lump: 0.14, formants: [560, 2400], sharp: 0.92, drive: 0.75, intake: 0.35, skew: 0.65, whistle: 0.6, crackle: 0.65, lope: 0.3, level: 1.1 },
+    look: { block: '#9b9c98', cover: '#1b1b1b', finish: 'satin', plenum: '#2a2a2a', coils: 'none' },
+    name: 'Mazda 13B-REW', car: 'Mazda RX-7 (FD3S, 1992–2002)', layout: 'R', configLabel: '2-rotor Wankel',
+    cylinders: 2, displacementCc: 1308, boreMm: 0, strokeMm: 0, rodMm: 0, compression: 9.0,
+    valvetrain: 'OHC', valvesPerCyl: 0, valvetrainLabel: 'No valves: side intake ports, peripheral exhaust ports',
+    stockInduction: 'twin-turbo', stockBoostBar: 0.7, inductionLabel: 'Sequential twin-turbo (Hitachi HT-15)',
+    firingOrder: [1, 2], bankOf: [0, 0], rowOf: [0, 1], numberingNote: 'Each rotor fires once per shaft turn; rotor 2 fires 180° after rotor 1.',
+    peakHp: 252, peakHpRpm: 6500, peakNm: 294, peakNmRpm: [5000, 5000], redline: 8000, idle: 750,
+    rotary: { genRadiusMm: 105, eccMm: 15, widthMm: 80 },
+  },
+  {
+    id: 'ej257', fuelSystem: 'port', torqueShape: [[1500, 0.45], [2500, 0.62], [3200, 0.88]], sound: { pipeMs: [3.0, 3.3], muffler: 850, rasp: 0.35, body: 140, lump: 0.12, headerMs: [0, 0.6, 2.8, 3.4], formants: [210, 880], sharp: 0.45, drive: 0.5, intake: 0.2, skew: 0.25, whistle: 0.5, crackle: 0.2, lope: 0.18 }, look: { block: '#a2a39e', cover: '#1a1a1a', finish: 'satin', plenum: '#b3171f', coils: 'none', tmic: true }, name: 'Subaru EJ257', car: 'Subaru Impreza WRX STI (MY04–07 USDM)', layout: 'F', configLabel: 'Flat-4 boxer (180°)',
+    cylinders: 4, displacementCc: 2457, boreMm: 99.5, strokeMm: 79, rodMm: 130.5, compression: 8.2,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 16v, AVCS',
+    stockInduction: 'turbo', stockBoostBar: 1.0, inductionLabel: 'Single turbo (top-mount IC)',
+    firingOrder: [1, 3, 2, 4], ...alternatingBanks(4, 90, -90, 0.5),
+    numberingNote: 'Odd cylinders (1, 3) on the right bank, even (2, 4) on the left; 1 & 2 at the front.',
+    peakHp: 300, peakHpRpm: 6000, peakNm: 407, peakNmRpm: [4000, 4000], redline: 6700, idle: 800,
+  },
+  {
+    id: 'ea855', fuelSystem: 'dual', torqueShape: [[1000, 0.62], [1250, 0.74], [1500, 0.9]], sound: { pipeMs: [2.7, 2.7], muffler: 1350, rasp: 0.6, body: 170, lump: 0.1, formants: [340, 1450], sharp: 0.6, drive: 0.55, intake: 0.3, skew: 0, whistle: 0.45, crackle: 0.55, lope: 0.05 }, look: { block: '#8d8e8a', cover: '#151515', finish: 'satin', strip: '#151515', plenum: '#b3171f', coils: 'strip' }, name: 'Audi 2.5 TFSI (EA855 evo)', car: 'Audi RS3 (8V) / TT RS (8S)', layout: 'I', configLabel: 'Inline-5',
+    cylinders: 5, displacementCc: 2480, boreMm: 82.5, strokeMm: 92.8, rodMm: 144, compression: 10.0,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 20v, AVS',
+    stockInduction: 'turbo', stockBoostBar: 1.35, inductionLabel: 'Single turbo',
+    firingOrder: [1, 2, 4, 5, 3], ...inline(5), numberingNote: 'Cyl 1 at the timing end. Even 144° intervals.',
+    peakHp: 394, peakHpRpm: 5850, peakNm: 480, peakNmRpm: [1700, 5850], redline: 7000, idle: 750,
+  },
+  {
+    id: '2jz', fuelSystem: 'port', gearbox: { label: 'Getrag V160 6-speed', ratios: [3.827, 2.36, 1.685, 1.312, 1.0, 0.793], final: 3.265, tyreM: 0.33, kg: 1570, cd: 0.31, area: 1.9 }, torqueShape: [[1200, 0.55], [2000, 0.7], [2800, 0.86], [3500, 0.95]], sound: { pipeMs: [3.1, 3.1], muffler: 1250, rasp: 0.3, body: 150, lump: 0.05, formants: [250, 1120], sharp: 0.55, drive: 0.35, intake: 0.25, skew: 0, whistle: 0.95, crackle: 0.05, lope: 0 }, look: { block: '#8d8e8a', cover: '#5d7c8a', finish: 'crinkle', strip: '#151515', plenum: '#b7b8b5', coils: 'strip' }, name: 'Toyota 2JZ-GTE', car: 'Toyota Supra A80 Mk4 Turbo (USDM, 1993–1998)', layout: 'I', configLabel: 'Inline-6',
+    cylinders: 6, displacementCc: 2997, boreMm: 86, strokeMm: 86, rodMm: 142, compression: 8.5,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 24v',
+    stockInduction: 'twin-turbo', stockBoostBar: 0.85, inductionLabel: 'Sequential twin-turbo',
+    firingOrder: [1, 5, 3, 6, 2, 4], ...inline(6), numberingNote: 'Cyl 1 at the timing end. Even 120° intervals.',
+    peakHp: 320, peakHpRpm: 5600, peakNm: 427, peakNmRpm: [4000, 4000], redline: 6800, idle: 750,
+  },
+  {
+    // Nissan RB26DETT (R32–R34 Skyline GT-R): 2568 cc, 86 × 73.7 mm, 8.5:1, twin parallel ceramic T28 turbos,
+    // six individual throttle bodies, quoted 280 PS @ 6800 rpm / 368 Nm @ 4400 rpm (Wikipedia, Nissan RB engine).
+    // shortcut: 121.5 mm rod is the commonly quoted figure, not a Nissan document.
+    id: 'rb26', fuelSystem: 'port', gearbox: { label: 'R32 GT-R 5-speed', ratios: [3.214, 1.925, 1.302, 1.0, 0.752], final: 4.111, tyreM: 0.32, kg: 1430, cd: 0.4, area: 1.9 }, torqueShape: [[1200, 0.5], [2500, 0.7], [3500, 0.9]],
+    sound: { pipeMs: [2.4, 2.4], muffler: 1900, rasp: 0.6, body: 200, lump: 0.07, formants: [330, 1500], sharp: 0.68, drive: 0.5, intake: 0.65, skew: 0, whistle: 0.7, crackle: 0.35, lope: 0.04 },
+    look: { block: '#6d6e6b', cover: '#b3171f', finish: 'crinkle', strip: '#161616', plenum: '#a9aaa6', coils: 'strip' },
+    name: 'Nissan RB26DETT', car: 'Nissan Skyline GT-R (R32–R34, 1989–2002)', layout: 'I', configLabel: 'Inline-6',
+    cylinders: 6, displacementCc: 2568, boreMm: 86, strokeMm: 73.7, rodMm: 121.5, compression: 8.5,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 24v, six throttle bodies',
+    stockInduction: 'twin-turbo', stockBoostBar: 0.7, inductionLabel: 'Parallel twin-turbo (ceramic T28)',
+    firingOrder: [1, 5, 3, 6, 2, 4], ...inline(6), numberingNote: 'Cyl 1 at the timing-belt end. Even 120° intervals.',
+    peakHp: 276, peakHpRpm: 6800, peakNm: 368, peakNmRpm: [4400, 4400], redline: 8000, idle: 900,
+  },
+  {
+    // Cummins 6.7L ISB High Output (2025 Ram HD): 6.69 L, 107 × 124 mm, 16.2:1, Holset HE300VG VGT, common-rail.
+    // 430 hp @ 2,800 rpm, 1,075 lb-ft (1,458 Nm) @ 1,800, governed ~3,200. shortcut: rod length and boost from memory.
+    id: 'cummins67', fuelSystem: 'direct', diesel: true,
+    gearbox: { label: 'Aisin AS69RC 6-speed auto', ratios: [3.75, 2.0, 1.34, 1.0, 0.77, 0.63], final: 3.73, tyreM: 0.41, kg: 3500, cd: 0.45, area: 3.7, crr: 0.011, eta: 0.85, shiftS: 0.3 },
+    torqueShape: [[800, 0.42], [1200, 0.72], [1500, 0.92], [2400, 0.86]],
+    sound: { pipeMs: [4, 4], muffler: 700, rasp: 0.4, body: 120, lump: 0.08, formants: [180, 900], sharp: 0.85, drive: 0.55, intake: 0.3, skew: 0, whistle: 1, crackle: 0, lope: 0, level: 1.3 },
+    look: { block: '#a3a4a0', cover: '#2a2a2a', finish: 'satin', plenum: '#a3a4a0', coils: 'none' },
+    name: 'Cummins 6.7L ISB (HO)', car: 'Ram 2500 / 3500 HD (2025)', layout: 'I', configLabel: 'Inline-6 turbo diesel',
+    cylinders: 6, displacementCc: 6690, boreMm: 107, strokeMm: 124, rodMm: 192, compression: 16.2,
+    valvetrain: 'OHV', valvesPerCyl: 4, valvetrainLabel: 'OHV pushrod, 24v',
+    stockInduction: 'turbo', stockBoostBar: 2.3, inductionLabel: 'Holset HE300VG variable-geometry turbo',
+    firingOrder: [1, 5, 3, 6, 2, 4], ...inline(6), numberingNote: 'Cyl 1 at the front. Compression ignition: no spark, the injector fires near TDC.',
+    peakHp: 430, peakHpRpm: 2800, peakNm: 1458, peakNmRpm: [1800, 1800], redline: 3200, idle: 750,
+  },
+  {
+    id: '9a1', fuelSystem: 'direct', torqueShape: [[1000, 0.6], [2500, 0.75], [4000, 0.85], [5000, 0.92]], sound: { pipeMs: [1.5, 1.6], muffler: 3200, rasp: 0.85, body: 260, lump: 0.05, formants: [620, 2700], sharp: 0.85, drive: 0.4, intake: 0.9, skew: 0.05, whistle: 0, crackle: 0.2, lope: 0.05, level: 1.2 }, look: { block: '#a4a5a2', cover: '#1e1e1e', finish: 'satin', plenum: '#1a1a1a', coils: 'none' }, name: 'Porsche 4.0 (9A1 MA1.75)', car: 'Porsche 911 GT3 (991.2)', layout: 'F', configLabel: 'Flat-6 boxer (180°)',
+    cylinders: 6, displacementCc: 3996, boreMm: 102, strokeMm: 81.5, rodMm: 139, compression: 13.3,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 24v, VarioCam',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated',
+    firingOrder: [1, 6, 2, 4, 3, 5], ...splitBanks(6, 90, -90, 0.5),
+    numberingNote: 'Porsche convention: cylinders 1–3 on the right bank, 4–6 on the left, 1 & 4 nearest the flywheel-opposite end.',
+    peakHp: 493, peakHpRpm: 8250, peakNm: 460, peakNmRpm: [6000, 6000], redline: 9000, idle: 900,
+  },
+  {
+    id: 'vr38', fuelSystem: 'port', torqueShape: [[1500, 0.55], [2500, 0.82]], sound: { pipeMs: [3.6, 4.1], muffler: 760, rasp: 0.25, body: 120, lump: 0.1, formants: [165, 720], sharp: 0.22, drive: 0.2, intake: 0.15, skew: 0.15, whistle: 1, crackle: 0.1, lope: 0, level: 1.35 }, look: { block: '#9a9b98', cover: '#b9bab7', finish: 'satin', strip: '#b3171f', plenum: '#b9bab7', coils: 'strip' }, name: 'Nissan VR38DETT', car: 'Nissan GT-R (R35, 2017+)', layout: 'V', configLabel: '60° V6',
+    cylinders: 6, displacementCc: 3799, boreMm: 95.5, strokeMm: 88.4, rodMm: 146, compression: 9.0,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 24v, CVTCS',
+    stockInduction: 'twin-turbo', stockBoostBar: 1.05, inductionLabel: 'Parallel twin-turbo (IHI)',
+    firingOrder: [1, 2, 3, 4, 5, 6], ...alternatingBanks(6, 30, -30, 0.28),
+    numberingNote: 'Nissan convention: odd cylinders on the right bank, even on the left. Even 120° intervals.',
+    peakHp: 565, peakHpRpm: 6800, peakNm: 633, peakNmRpm: [3300, 5800], redline: 7100, idle: 750,
+  },
+  {
+    id: 'ls3', fuelSystem: 'port', torqueShape: [[1000, 0.8], [2000, 0.87], [3200, 0.93]], sound: { pipeMs: [4.4, 4.9], muffler: 650, rasp: 0.3, body: 85, lump: 0.22, formants: [115, 500], sharp: 0.5, drive: 0.5, intake: 0.35, skew: 0.85, whistle: 0, crackle: 0.1, lope: 0.4 }, look: { block: '#a1a29e', cover: '#151515', finish: 'satin', plenum: '#161616', coils: 'side' }, name: 'Chevrolet LS3', car: 'Chevrolet Corvette (C6, 2008–2013)', layout: 'V', configLabel: '90° V8 cross-plane',
+    cylinders: 8, displacementCc: 6162, boreMm: 103.25, strokeMm: 92, rodMm: 154.9, compression: 10.7,
+    valvetrain: 'OHV', valvesPerCyl: 2, valvetrainLabel: 'OHV pushrod 16v, single cam-in-block',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated',
+    firingOrder: [1, 8, 7, 2, 6, 5, 4, 3], ...alternatingBanks(8, -45, 45, 0.28),
+    numberingNote: 'GM convention: odd cylinders on the left (driver) bank, even on the right; 1 & 2 at the front. Cross-plane crank → uneven per-bank pulses.',
+    peakHp: 430, peakHpRpm: 5900, peakNm: 575, peakNmRpm: [4600, 4600], redline: 6600, idle: 650,
+  },
+  {
+    // Ferrari F136 FB (458 Italia): 4497 cc, 94 × 81 mm, 12.5:1, flat-plane, direct injection, 570 PS @ 9,000, 540 Nm @ 6,000.
+    // shortcut: rod length and DCT ratios from memory.
+    id: 'f136', fuelSystem: 'direct',
+    gearbox: { label: '458 7-speed DCT', ratios: [3.08, 2.19, 1.63, 1.29, 1.03, 0.84, 0.69], final: 4.44, tyreM: 0.34, kg: 1485, cd: 0.33, area: 1.95, crr: 0.012, eta: 0.9, shiftS: 0.12 },
+    torqueShape: [[1000, 0.58], [2500, 0.7], [4000, 0.85], [5000, 0.95]],
+    sound: { pipeMs: [1.5, 1.6], muffler: 3300, rasp: 0.85, body: 260, lump: 0.04, formants: [640, 2700], sharp: 0.88, drive: 0.4, intake: 0.8, skew: 0, whistle: 0, crackle: 0.3, lope: 0, level: 1.2 },
+    look: { block: '#9b9c99', cover: '#c0141c', finish: 'crinkle', strip: '#b9bab7', plenum: '#1a1a1a', coils: 'strip' },
+    name: 'Ferrari F136 FB', car: 'Ferrari 458 Italia', layout: 'V', configLabel: '90° V8 flat-plane',
+    cylinders: 8, displacementCc: 4497, boreMm: 94, strokeMm: 81, rodMm: 142, compression: 12.5,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 32v, continuous VVT',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated',
+    firingOrder: [1, 5, 3, 7, 4, 8, 2, 6], ...splitBanks(8, 45, -45, 0.28),
+    numberingNote: 'Ferrari convention: cylinders 1–4 on the right bank, 5–8 on the left. Flat-plane crank, bank-alternating 90° firing.',
+    peakHp: 562, peakHpRpm: 9000, peakNm: 540, peakNmRpm: [6000, 6000], redline: 9000, idle: 1000,
+  },
+  {
+    id: 'voodoo', fuelSystem: 'port', torqueShape: [[1000, 0.68], [2000, 0.75], [3000, 0.84], [4000, 0.94], [6000, 0.96]], sound: { pipeMs: [2.0, 2.15], muffler: 2300, rasp: 0.8, body: 200, lump: 0.08, formants: [360, 1600], sharp: 0.7, drive: 0.85, intake: 0.35, skew: 0.05, whistle: 0, crackle: 0.25, lope: 0.05, level: 1.1 }, look: { block: '#9c9d99', cover: '#141414', finish: 'satin', strip: '#141414', plenum: '#141414', coils: 'strip' }, name: 'Ford 5.2 Voodoo', car: 'Ford Mustang Shelby GT350 (2015–2020)', layout: 'V', configLabel: '90° V8 flat-plane',
+    cylinders: 8, displacementCc: 5163, boreMm: 94, strokeMm: 93, rodMm: 150.7, compression: 12.0,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 32v, Ti-VCT',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated',
+    firingOrder: [1, 5, 4, 8, 3, 7, 2, 6], ...splitBanks(8, 45, -45, 0.28),
+    numberingNote: 'Ford convention: cylinders 1–4 on the right bank, 5–8 on the left. Flat-plane crank → strict bank-alternating 90° firing.',
+    peakHp: 526, peakHpRpm: 7500, peakNm: 582, peakNmRpm: [4750, 4750], redline: 8250, idle: 800,
+  },
+  {
+    id: 'huracan', fuelSystem: 'dual', torqueShape: [[1000, 0.6], [2500, 0.7], [4000, 0.82], [5500, 0.93]], sound: { pipeMs: [1.8, 1.95], muffler: 2700, rasp: 0.75, body: 210, lump: 0.08, formants: [480, 2150], sharp: 0.8, drive: 0.5, intake: 0.6, skew: 0.35, whistle: 0, crackle: 0.75, lope: 0.05, level: 1.2 }, look: { block: '#7e7f7c', cover: '#1b1b1b', finish: 'satin', strip: '#262626', plenum: '#262626', coils: 'strip' }, name: 'Lamborghini 5.2 V10', car: 'Lamborghini Huracán Evo', layout: 'V', configLabel: '90° V10 odd-fire',
+    cylinders: 10, displacementCc: 5204, boreMm: 84.5, strokeMm: 92.8, rodMm: 154, compression: 12.7,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 40v, dual VVT',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated',
+    firingOrder: [1, 6, 5, 10, 2, 7, 3, 8, 4, 9], firingIntervals: [90, 54, 90, 54, 90, 54, 90, 54, 90, 54],
+    ...splitBanks(10, 45, -45, 0.28),
+    numberingNote: 'Cylinders 1–5 on the right bank, 6–10 on the left. Non-split pins → alternating 90°/54° firing.',
+    peakHp: 631, peakHpRpm: 8000, peakNm: 600, peakNmRpm: [6500, 6500], redline: 8500, idle: 900,
+  },
+  {
+    id: 'f140ga', fuelSystem: 'direct', torqueShape: [[1000, 0.55], [2000, 0.68], [3500, 0.8], [5500, 0.92]], sound: { pipeMs: [1.4, 1.5], muffler: 3600, rasp: 0.9, body: 280, lump: 0.03, formants: [720, 3000], sharp: 0.92, drive: 0.3, intake: 0.85, skew: 0, whistle: 0, crackle: 0.15, lope: 0, level: 1.2 }, look: { block: '#9b9c99', cover: '#c0141c', finish: 'crinkle', strip: '#b9bab7', plenum: '#c0141c', coils: 'strip' }, name: 'Ferrari F140 GA', car: 'Ferrari 812 Superfast', layout: 'V', configLabel: '65° V12',
+    cylinders: 12, displacementCc: 6496, boreMm: 94, strokeMm: 78, rodMm: 133, compression: 13.6,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 48v, variable geometry intake',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated',
+    firingOrder: [1, 7, 5, 11, 3, 9, 6, 12, 2, 8, 4, 10], ...splitBanks(12, 32.5, -32.5, 0.28),
+    numberingNote: 'Ferrari convention: cylinders 1–6 on the right bank, 7–12 on the left. Even 60° intervals.',
+    peakHp: 789, peakHpRpm: 8500, peakNm: 718, peakNmRpm: [7000, 7000], redline: 8900, idle: 1000,
+  },
+  {
+    id: 'w16', fuelSystem: 'dual', torqueShape: [[1000, 0.55], [1500, 0.8]], sound: { pipeMs: [3.9, 4.2], muffler: 560, rasp: 0.18, body: 95, lump: 0.06, formants: [135, 620], sharp: 0.2, drive: 0.15, intake: 0.2, skew: 0.1, whistle: 0.85, crackle: 0, lope: 0, level: 1.5 }, look: { block: '#a9aaa7', cover: '#2b2e32', finish: 'satin', strip: '#2b2e32', plenum: '#a9aaa7', coils: 'strip' }, name: 'Bugatti 8.0 W16', car: 'Bugatti Chiron', layout: 'W', configLabel: 'W16 (2 × 15° VR8 at 90°)',
+    cylinders: 16, displacementCc: 7993, boreMm: 86, strokeMm: 86, rodMm: 142, compression: 9.0,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 64v (4 camshafts)',
+    stockInduction: 'quad-turbo', stockBoostBar: 1.5, inductionLabel: 'Sequential quad-turbo',
+    firingOrder: [1, 14, 9, 4, 7, 12, 15, 6, 13, 8, 3, 16, 11, 2, 5, 10], ...w16(),
+    numberingNote: 'ApexCAD numbering: 1–8 on the left VR8 block, 9–16 on the right; within a block pistons zig-zag between the ±7.5° sub-rows. Even 45° intervals.',
+    peakHp: 1479, peakHpRpm: 6700, peakNm: 1600, peakNmRpm: [2000, 6000], redline: 6800, idle: 900,
+  },
+  {
+    // Tesla owner's manual (Model 3, en_cn, motor table): 3D7 rear motor 194 kW @ 5400 rpm, 340 Nm, 320 V,
+    // "AC permanent magnet synchronous motor, liquid-cooled", 9:1 reduction.
+    // shortcut: 6 poles / 36 slots and the 16,000 rpm limit (from the 225 km/h top speed at 9:1 on 18" wheels)
+    // are illustrative, not Tesla figures.
+    id: 'tesla3d7', name: 'Tesla 3D7 rear motor', car: 'Tesla Model 3 RWD (Shanghai-built, 2021+)', layout: 'E', configLabel: 'Electric · PM synchronous',
+    cylinders: 0, displacementCc: 0, boreMm: 0, strokeMm: 0, rodMm: 0, compression: 0,
+    valvetrain: 'OHC', valvesPerCyl: 0, valvetrainLabel: '—',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Battery-electric, 9:1 reduction',
+    firingOrder: [], bankOf: [], rowOf: [], numberingNote: '',
+    peakHp: 260, peakHpRpm: 5400, peakNm: 340, peakNmRpm: [0, 5400], redline: 16000, idle: 0,
+    sound: { pipeMs: [1, 1], muffler: 1000, rasp: 0, body: 100, lump: 0, formants: [500, 1500], sharp: 0, drive: 0, intake: 0, skew: 0, whistle: 0, crackle: 0, lope: 0 },
+    look: { block: '#b9bab6', cover: '#b9bab6', finish: 'satin', plenum: '#b9bab6', coils: 'none' },
+    electric: { type: 'Permanent-magnet synchronous, liquid-cooled', poles: 6, slots: 36, gearRatio: 9, maxRpm: 16000, volts: 320, wheelRadiusM: 0.335, vehicleKg: 1760, cd: 0.23, frontalM2: 2.22 },
+  },
+];
+
+/**
+ * Head hardware, timing drive and cam card per engine. Published: LS3 (Chevrolet: .551/.522", 204/211° @ .050", 117° LSA,
+ * 2.165/1.590" valves), 2JZ-GTE USDM (8.25/8.25 mm, 233/233° advertised), RB26 (7.3/7.8 mm, 232/240° advertised).
+ * Advertised durations are taken 38° shorter at 0.050". shortcut: everything marked est is representative of the
+ * type, not a factory figure; replace when a service manual is at hand.
+ */
+const cam = (inLift: number, exLift: number, inDur: number, exDur: number, icl: number, ecl: number, valveIn: number, valveEx: number, angleIn: number, angleEx = angleIn, more: Partial<CamCard> = {}): CamCard =>
+  ({ inLift, exLift, inDur, exDur, icl, ecl, valveIn, valveEx, angleIn, angleEx, ...more });
+const est = true;
+const HEADS: Record<string, [ValvetrainType, TimingDrive, CamCard]> = {
+  gcv160: ['sohc-rocker', 'belt-front', cam(5, 5, 200, 200, 106, 106, 25, 23, 0, 0, { est })],
+  m8114: ['ohv-pushrod', 'chain-front', cam(11.7, 11.7, 207, 215, 106, 112, 40, 33, 0, 0, { est })],
+  g16e: ['dohc-finger-follower', 'chain-front', cam(10, 9.5, 205, 200, 122, 114, 33, 28, 17, 17, { vvtIn: 40, vvtEx: 25, est })],
+  r1cp4: ['dohc-finger-follower', 'chain-front', cam(9.5, 8.5, 246, 238, 105, 105, 33, 26.5, 14, 14, { est })],
+  k20c1: ['dohc-vtec-exhaust', 'chain-front', cam(10, 8, 200, 180, 122, 114, 35, 30, 17.5, 17.5, { vvtIn: 40, vvtEx: 25, vtec: { lift: 10.7, dur: 214 }, est })],
+  '3sge': ['dohc-bucket', 'belt-front', cam(10.3, 10, 218, 212, 118, 110, 35, 29.5, 22.5, 22.5, { vvtIn: 35, vvtEx: 20, est })],
+  ej257: ['dohc-bucket', 'belt-front', cam(9.5, 9.5, 214, 218, 122, 114, 36, 32, 20.5, 20.5, { vvtIn: 30, est })],
+  ea855: ['dohc-finger-follower', 'chain-rear', cam(10.7, 10, 200, 196, 120, 114, 33.8, 28, 16, 16, { vvtIn: 40, vvtEx: 25, est })],
+  '2jz': ['dohc-bucket', 'belt-front', cam(8.25, 8.25, 195, 195, 112, 112, 33.6, 29, 22.5)],
+  rb26: ['dohc-bucket', 'belt-front', cam(7.3, 7.8, 194, 202, 113, 113, 34.5, 30, 23)],
+  cummins67: ['ohv-pushrod', 'gear-drive', cam(10.5, 11.5, 180, 195, 112, 116, 34, 34, 0, 0, { est })],
+  '9a1': ['dohc-finger-follower', 'chain-front', cam(13, 12.4, 242, 236, 116, 110, 41, 34, 15, 15, { vvtIn: 30, vvtEx: 15, est })],
+  vr38: ['dohc-bucket', 'chain-front', cam(10, 10, 208, 208, 120, 114, 37, 32, 16, 16, { vvtIn: 35, est })],
+  ls3: ['ohv-pushrod', 'chain-front', cam(14, 13.26, 204, 211, 117, 117, 55, 40.4, 15)],
+  f136: ['dohc-bucket', 'chain-front', cam(11, 10.5, 228, 224, 116, 110, 37, 31, 17, 17, { vvtIn: 30, vvtEx: 20, est })],
+  voodoo: ['dohc-finger-follower', 'chain-front', cam(14, 14, 232, 232, 118, 114, 38, 32, 15, 15, { vvtIn: 30, vvtEx: 20, est })],
+  huracan: ['dohc-finger-follower', 'chain-rear', cam(11, 11, 226, 222, 118, 112, 34, 29, 16, 16, { vvtIn: 35, vvtEx: 20, est })],
+  f140ga: ['dohc-bucket', 'chain-front', cam(11.5, 11, 230, 226, 114, 110, 37, 31, 17, 17, { vvtIn: 25, vvtEx: 15, est })],
+  w16: ['dohc-finger-follower', 'chain-rear', cam(9.5, 9, 196, 194, 120, 114, 32, 28, 13, 13, { vvtIn: 30, vvtEx: 15, est })],
+};
+export const ENGINES: EnginePreset[] = BASE.map(e => {
+  const h = HEADS[e.id];
+  return h ? { ...e, valvetrainType: h[0], timingDrive: h[1], cam: h[2] } : e;
+});

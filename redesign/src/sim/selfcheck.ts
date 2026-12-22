@@ -1,0 +1,151 @@
+// Run: npm test — asserts the kinematics and dyno model against the preset specs.
+import { hpPerL } from '../data/metrics.ts';
+import { ENGINES } from '../data/engines.ts';
+import { buildCylinders, cyclePhase, pistonAlpha, pinDistance, DEG } from './kinematics.ts';
+import { stockTorque, sweep } from './dyno.ts';
+import { newSimState, shiftTo, stepPhysics } from './physics.ts';
+import { defaultTune } from './drivetrain.ts';
+import { STOCK_LAB, accAt, camDirection, camSet, coilHeights, contactGap, events, headDims, idleLope, kinematics, liftAt, lobeOutline, minClearance, stockSet, velAt, type Pt } from './valvetrain.ts';
+import { faceStroke, flankPoint, housingPoint, rotorPose, rotorShaft } from './rotary.ts';
+
+let fails = 0;
+const check = (ok: boolean, msg: string) => { if (!ok) { fails++; console.error('FAIL', msg); } };
+
+for (const e of ENGINES) {
+  if (e.rotary) {
+    // the rotor flank must clear the housing all the way round, and every apex must ride on the epitrochoid
+    const g = e.rotary, wall: [number, number][] = [];
+    for (let i = 0; i < 1440; i++) wall.push(housingPoint(g, (i / 1440) * Math.PI * 2));
+    const wallR = (x: number, y: number) => { const a = Math.atan2(y, x); let best = wall[0], bd = 9; for (const w of wall) { const d = Math.abs(Math.atan2(w[1], w[0]) - a); if (d < bd) { bd = d; best = w; } } return Math.hypot(best[0], best[1]); };
+    let minGap = 1e9;
+    for (let th = 0; th < 1080; th += 6) {
+      const pose = rotorPose(g, th);
+      for (let i = 0; i < 3; i++) for (let j = 1; j < 10; j++) { const [x, y] = flankPoint(g, pose, i, j / 10); minGap = Math.min(minGap, wallR(x, y) - Math.hypot(x, y)); }
+      for (const [x, y] of pose.apex) check(Math.abs(wallR(x, y) - Math.hypot(x, y)) < 1.5, `${e.id} apex off the housing at ${th}°`);
+    }
+    check(minGap > 0.5, `${e.id} rotor flank hits the housing (gap ${minGap.toFixed(2)} mm)`);
+    check(faceStroke(rotorPose(g, rotorShaft(0, 0)), 0).stroke === 'compression' || faceStroke(rotorPose(g, rotorShaft(0, 0)), 0).stroke === 'power', `${e.id} rotor 1 at TDC at θ = 0`);
+    const vol = (3 * Math.sqrt(3) * g.eccMm * g.genRadiusMm * g.widthMm) / 1000; // one face's swept volume, cc (how Mazda rates it)
+    check(Math.abs(vol - e.displacementCc / e.cylinders) / (e.displacementCc / e.cylinders) < 0.02, `${e.id} chamber displacement ${vol.toFixed(0)} cc`);
+    continue;
+  }
+  if (e.electric) {
+    const d = sweep(e, null);
+    check(Math.abs(d.maxHp - e.peakHp) / e.peakHp < 0.06, `${e.id} peak hp ${d.maxHp.toFixed(0)} vs ${e.peakHp}`);
+    check(Math.abs(d.maxNm - e.peakNm) / e.peakNm < 0.02, `${e.id} peak Nm`);
+    continue;
+  }
+  const cyls = buildCylinders(e);
+  const r = e.strokeMm / 2, L = e.rodMm;
+  check(cyls.length === e.cylinders && e.bankOf.length === e.cylinders && e.rowOf.length === e.cylinders, `${e.id} cylinder arrays`);
+  const bore2 = (e.boreMm / 20) ** 2 * Math.PI * (e.strokeMm / 10) * e.cylinders;
+  check(Math.abs(bore2 - e.displacementCc) / e.displacementCc < 0.01, `${e.id} displacement ${bore2.toFixed(0)} vs ${e.displacementCc}`);
+  for (let th = 0; th < 720; th += 7.3) for (const c of cyls) {
+    // big end (crankpin) to small end (wrist pin) distance must always equal the rod length
+    const a = (th + c.pinDeg) * DEG, b = c.bankDeg * DEG;
+    const px = r * Math.sin(a), py = r * Math.cos(a);
+    const s = pinDistance(pistonAlpha(th, c), r, L);
+    const wx = s * Math.sin(b), wy = s * Math.cos(b);
+    check(Math.abs(Math.hypot(wx - px, wy - py) - L) < 1e-6, `${e.id} rod length drift cyl ${c.number} @${th}`);
+    // piston crank angle must equal 4-stroke phase mod 360 (TDC on compression ≡ TDC geometrically)
+    const dd = ((cyclePhase(th, c) - pistonAlpha(th, c)) % 360 + 360) % 360;
+    if (!e.twoStroke) check(Math.min(dd, 360 - dd) < 1e-6, `${e.id} phase/geometry mismatch`);
+  }
+  const d = sweep(e, null);
+  check(Math.abs(d.maxHp - e.peakHp) / e.peakHp < 0.06, `${e.id} peak hp ${d.maxHp.toFixed(0)} vs ${e.peakHp}`);
+  check(Math.abs(d.maxNm - e.peakNm) / e.peakNm < 0.02, `${e.id} peak Nm ${d.maxNm.toFixed(0)} vs ${e.peakNm}`);
+}
+// published curve points: Ferrari quotes 80% of peak torque at 3,500 rpm for the F140 GA
+const f140 = ENGINES.find(e => e.id === 'f140ga')!;
+check(Math.abs(stockTorque(f140, 3500) / f140.peakNm - 0.8) < 0.03, 'F140 GA: 80% torque at 3500 rpm');
+// dyno curves must be smooth: torque never changes faster than 10% of peak per 100 rpm (a fast-spooling turbo reaches ~8%)
+for (const e of ENGINES) {
+  const c = sweep(e, null);
+  for (let i = 1; i < c.nm.length; i++) check(Math.abs(c.nm[i] - c.nm[i - 1]) / (c.rpm[i] - c.rpm[i - 1]) * 100 < e.peakNm * 0.1, `${e.id}: torque curve jumps at ${c.rpm[i].toFixed(0)} rpm`);
+}
+// gearbox: a 2JZ launched in 1st at full throttle pulls away, shifting up drops the revs by the ratio step
+{
+  const e = ENGINES.find(x => x.id === '2jz')!, cyls = buildCylinders(e), ind = { kind: e.stockInduction, boostBar: e.stockBoostBar };
+  const tune = { ...defaultTune(e), mode: 'road' as const };
+  const s = newSimState(e); s.throttle = 1; shiftTo(s, e, 1);
+  for (let t = 0; t < 2.2; t += 0.004) stepPhysics(s, e, ind, cyls, 0.004, tune);
+  check(s.speedMs * 3.6 > 30 && s.rpm <= e.redline + 150, `2jz launch: ${(s.speedMs * 3.6).toFixed(0)} km/h at ${s.rpm.toFixed(0)} rpm`);
+  const before = s.rpm; shiftTo(s, e, 2);
+  for (let t = 0; t < 0.4; t += 0.004) stepPhysics(s, e, ind, cyls, 0.004, tune);
+  const g = e.gearbox!.ratios;
+  check(Math.abs(s.rpm / before - g[1] / g[0]) < 0.12, `2jz 1→2 rpm drop ${before.toFixed(0)}→${s.rpm.toFixed(0)}`);
+  check(!shiftTo(s, e, 1) || s.speedMs < 20, '2jz over-rev downshift refused');
+}
+// drivetrain / ECU / dyno brake
+const run = (id: string, patch: Record<string, unknown>, secs: number, setup?: (s: ReturnType<typeof newSimState>) => void) => {
+  const e = ENGINES.find(x => x.id === id)!, cyls = buildCylinders(e), ind = { kind: e.stockInduction, boostBar: e.stockBoostBar };
+  const tune = { ...defaultTune(e), ...patch }, s = newSimState(e);
+  s.throttle = 1; setup?.(s);
+  for (let t = 0; t < secs; t += 0.004) stepPhysics(s, e, ind, cyls, 0.004, tune);
+  return s;
+};
+{
+  const s = run('k20c1', { mode: 'road', autoShift: true }, 12);
+  check(s.t100 > 4.5 && s.t100 < 7.5, `K20C1 0–100 km/h ${s.t100.toFixed(2)} s`);
+  const d = run('2jz', { mode: 'dyno', dynoRpm: 4000 }, 4);
+  check(Math.abs(d.rpm - 4000) < 250 && d.torqueNm > 300, `dyno brake holds 4000 rpm (${d.rpm.toFixed(0)} rpm, ${d.torqueNm.toFixed(0)} Nm)`);
+  const safe = run('2jz', {}, 3), bad = run('2jz', { fuel: 'regular', timing: 10, lambda: 1.05 }, 3);
+  check(safe.knock === 0 && bad.knock > 0, `knock: stock ${safe.knock.toFixed(2)}, lean+advanced on regular ${bad.knock.toFixed(2)}`);
+  const e85 = run('2jz', { fuel: 'e85' }, 3);
+  check(e85.duty > safe.duty * 1.3, `E85 injector duty ${e85.duty.toFixed(0)}% vs ${safe.duty.toFixed(0)}%`);
+  const dsl = run('cummins67', {}, 3);
+  check(dsl.knock === 0 && dsl.lambda > 1, `diesel λ ${dsl.lambda.toFixed(2)}`);
+  const ts = ENGINES.find(x => x.id === 'yz250')!, c = buildCylinders(ts)[0];
+  check(cyclePhase(0, c) === 0 && cyclePhase(360, c) === 0 && cyclePhase(180, c) === 360, 'two-stroke fires every 360°');
+}
+// valvetrain: lobe and follower touch all the way round, motion is smooth, springs never bind, at stock and at every slider's end stop
+{
+  const labs = [STOCK_LAB, { inPhase: 0, exPhase: 0, inDur: 30, exDur: 30, lift: 1.25 }, { inPhase: 0, exPhase: 0, inDur: -30, exDur: -30, lift: 0.7 }];
+  for (const e of ENGINES) {
+    if (!e.cam) continue;
+    check(!!e.valvetrainType && !!e.timingDrive, `${e.id} valvetrain type`);
+    for (const lab of labs) {
+      const set = camSet(e, lab), d = headDims(e);
+      for (const side of ['in', 'ex'] as const) for (const L of side === 'ex' && set.exHi ? [set.ex, set.exHi] : [set[side]]) {
+        const views: ({ cam: Pt; x: number } | undefined)[] = e.valvetrain === 'OHV' ? [{ cam: [0.98 * e.boreMm, e.strokeMm / 2 + 0.62 * e.rodMm], x: 0.265 * e.boreMm }, { cam: [0.87 * e.boreMm, e.strokeMm / 2 + 0.35 * e.rodMm], x: 0 }] : [undefined];
+        for (const v of views) {
+          const k = kinematics(e, side, v), dir = camDirection(e), pts = lobeOutline(k, L, dir);
+          for (let phi = 0; phi < 720; phi += 3) { const gap = contactGap(k, L, pts, dir, phi); check(Math.abs(gap) < 0.02, `${e.id} ${side} lobe contact ${gap.toFixed(3)} mm @${phi}`); }
+        }
+        let top = 0;
+        for (let p = 0; p < 720; p += 0.5) {
+          top = Math.max(top, liftAt(L, p));
+          check(Math.abs(velAt(L, p + 0.5) - velAt(L, p)) < 0.02 && Math.abs(accAt(L, p + 0.02) - accAt(L, p)) < 2e-4, `${e.id} ${side} lift is not smooth @${p}`);
+        }
+        check(Math.abs(top - L.peak) < 0.02, `${e.id} ${side} peak lift ${top.toFixed(2)} vs ${L.peak.toFixed(2)}`);
+        const y = coilHeights(d.Lv - 0.082 * d.B - (e.valvetrain === 'OHV' && e.valvesPerCyl === 4 ? 0.08 * d.B : 0) - d.springSeat - L.peak, d.wire * 2, 96);
+        for (let i = 0; i + 16 < y.length; i++) check(y[i + 16] - y[i] >= d.wire * 2 - 1e-6, `${e.id} ${side} coil bind at ${L.peak.toFixed(1)} mm lift`);
+      }
+    }
+    const st = stockSet(e), c = e.cam;
+    for (const f of [0, 1]) {
+      check(minClearance(e, 'in', st.in, f * (c.vvtIn ?? 0)).mm > 0.9 && minClearance(e, 'ex', st.exHi ?? st.ex, -f * (c.vvtEx ?? 0)).mm > 0.9, `${e.id} factory cams clear the piston`);
+    }
+    const factory = sweep(e, null);
+    check(Math.abs(sweep(e, { kind: e.stockInduction, boostBar: e.stockBoostBar }, 120, STOCK_LAB).maxHp - factory.maxHp) < 0.5, `${e.id} neutral sliders leave the dyno alone`);
+  }
+  const stockInd = (e: (typeof ENGINES)[number]) => ({ kind: e.stockInduction, boostBar: e.stockBoostBar });
+  const at = (id: string) => ENGINES.find(x => x.id === id)!;
+  const k20 = at('k20c1'), set = stockSet(k20);
+  for (let p = 0; p < 720; p++) check(liftAt(set.exHi!, p) >= liftAt(set.ex, p) - 1e-9, `K20C1 high lobe under the low one @${p}`);
+  const lo = run('k20c1', { mode: 'dyno', dynoRpm: 2500 }, 5), hi = run('k20c1', { mode: 'dyno', dynoRpm: 6000 }, 5);
+  check(lo.pins.every(x => x === 0) && hi.vtec && hi.pins.length === 4 && hi.pins.every(x => x === 1), `K20C1 VTEC pins ${lo.pins} / ${hi.pins}`);
+  check(lo.cams!.in === hi.cams!.in, 'K20C1 intake lobe must not change on VTEC');
+  check(Math.abs(lo.vvtIn - hi.vvtIn) > 2 && Math.abs(lo.vvtEx - hi.vvtEx) > 2, `K20C1 dual VTC moves both cams: in ${lo.vvtIn.toFixed(0)}/${hi.vvtIn.toFixed(0)}, ex ${lo.vvtEx.toFixed(0)}/${hi.vvtEx.toFixed(0)}`);
+  // hot cams move the torque peak up the range and make the idle lumpier; too much advance puts the valve into the piston
+  const ls = at('ls3'), hot = { ...STOCK_LAB, inDur: 25, exDur: 25, lift: 1.15 }, a = sweep(ls, null), b = sweep(ls, stockInd(ls), 120, hot);
+  const nmAt = (d: typeof a, r: number) => d.nm[d.rpm.findIndex(x => x >= r)];
+  check(nmAt(b, 1800) < nmAt(a, 1800) && nmAt(b, 6300) > nmAt(a, 6300), 'LS3 hot cam trades low-end torque for top end');
+  check(idleLope(ls, hot) > idleLope(ls, STOCK_LAB) + 0.1, 'LS3 hot cam lopes');
+  const wild = camSet(k20, { ...STOCK_LAB, inDur: 30, lift: 1.25 });
+  check(minClearance(k20, 'in', wild.in, (k20.cam!.vvtIn ?? 0) + 25).mm < 0, 'K20C1 extreme intake cam hits the piston');
+  check(events(wild.in, 25).open < events(set.in, 0).open, 'advance opens the valve earlier');
+}
+check(Math.round(hpPerL(ENGINES.find(x => x.id === 'k20c1')!)!) === 153 && hpPerL(ENGINES.find(x => x.id === 'tesla3d7')!) === null, 'specific output: K20C1 153 hp/L, electric none');
+if (fails) throw new Error(`${fails} selfcheck failures`);
+console.log(`selfcheck OK (${ENGINES.length} engines)`);
