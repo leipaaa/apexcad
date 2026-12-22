@@ -1,5 +1,6 @@
 import type { BoxId, EnginePreset, Gearbox, SimState, Tune } from '../types/engine.ts';
 import { defaultEcu } from './fuelEcu.ts';
+import { startersOf } from './starter.ts';
 import { STOCK_LAB } from './valvetrain.ts';
 
 /**
@@ -21,7 +22,7 @@ export const BOX_LABEL: Record<BoxId, string> = {
 /** The profile an engine gets when the user has not picked one. */
 export function defaultBox(e: EnginePreset): BoxId {
   if (e.electric) return 'ev';
-  if (e.verticalShaft) return 'mower';
+  if (e.verticalShaft || e.jet || e.displacementCc < 100) return 'mower';   // nothing to shift: a blade, a chain, one buggy gear, a fan
   if (e.gearbox) return 'factory';
   if (e.diesel) return 'diesel';
   return e.peakHp > 380 ? 'gt' : 'hothatch';
@@ -94,6 +95,6 @@ export function defaultTune(e: EnginePreset): Tune {
     mode: e.electric?.gears ? 'road' : 'free', box, custom: { ...gb, label: 'Custom', ratios: [...gb.ratios] },
     autoShift: !!e.electric?.gears, launchOn: !!e.electric?.normalKw, evSound: 0, launchRpm: Math.round(e.peakNmRpm[0] * 0.85 / 100) * 100, dynoRpm: e.peakNmRpm[0],
     ...defaultEcu(e), exhaustMode: 0, uel: e.layout === 'F' && e.cylinders === 4, flutter: false,
-    cam: STOCK_LAB,
+    cam: STOCK_LAB, starter: startersOf(e)[0], flywheel: 1,
   };
 }

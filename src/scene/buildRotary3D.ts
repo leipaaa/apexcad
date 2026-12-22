@@ -14,6 +14,7 @@ import { flashCalm, glow } from './hdr';
 import { buildTestStand } from './testStand';
 import { castOpacity, dress, STROKE_COLOR } from './materials';
 import { couplerOn, hoseMaterials, Runs, vbandOn, type PipeInfo } from './hoses';
+import { bendixStarter, cloudOf, starterView } from './buildStarter3D';
 import { part, turboAssembly } from './parts';
 import { slab, toothedShape, freeTree } from './shapes';
 
@@ -287,6 +288,11 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   }
   for (const [r, s] of jobs) r.flush(s);
 
+  // starter on the gearbox end, turning the ring gear; +x is up here, so the walls to hang it on are the plug and port sides
+  const starters = new THREE.Group(); unit.add(starters); tagClip(starters, 'casting');
+  const zF = -span / 2 + 30, start = bendixStarter({ parent: starters, soft: starters, B: 92, flyR: R * 0.97, teeth: 118, z: zF, to: 1, walls: { frame: unit, of: [shell] }, faces: [{ x: 0, y: outH }, { x: 0, y: -outH }, { x: -outW, y: 0 }, { x: outW, y: 0 }], cloud: cloudOf([shell, piping], unit, zF, zF + 1.7 * 92), ext, H });
+  softs.push(...start.softs); own.push(...start.mats);
+
   // test stand
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(unit);
@@ -323,7 +329,7 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
       const since = sinceFire(g, s.theta, k);
       for (const pl of plugs[k]) (pl.material as THREE.MeshStandardMaterial).emissiveIntensity = s.running && s.rpm > 50 && since < 25 ? 9 * (1 - since / 25) * flash : 0;
     }
-    shaft.rotation.z = rotorShaft(g, s.theta, 0) * D;
+    shaft.rotation.z = rotorShaft(g, s.theta, 0) * D; start.update(s, dt);
     if (racing) { reach += (trumpetExt(s.rpm) - reach) * Math.min(1, dt * (s.paused ? 0 : 7)); slide.position.x = TRAVEL * reach; }
     for (const c of chambers) {
       const pose = poses[c.k], ca = Math.cos(pose.a - p0.a), sa = Math.sin(pose.a - p0.a);
@@ -358,7 +364,7 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   return {
     root, stand, pickables: [], size, centre,
     cylinderWorld: (i, out) => out.set(0, 0, zOf(Math.min(i, n - 1))).applyMatrix4(unit.matrixWorld),
-    update, inspect, setView, setActive: () => {},
+    starterView: () => starterView(unit, start), update, inspect, setView, setActive: () => {},
     thermal: { hot: [hot, down], charge: [comp], tips },
     dispose: () => {
       overlay.dispose();

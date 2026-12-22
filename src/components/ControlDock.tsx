@@ -1,7 +1,9 @@
 import { useState, type KeyboardEvent } from 'react';
 import type { BoxId, EnginePreset, FuelId, InductionConfig, InductionKind, Tune, ViewOptions } from '../types/engine';
 import { BOX_LABEL, defaultBox, defaultTune, gearboxOf } from '../sim/drivetrain';
-import { FUELS } from '../sim/fuelEcu';
+import { FUELS, fuelsFor } from '../sim/fuelEcu';
+import { STARTER_LABEL, starterOf, startersOf } from '../sim/starter';
+import { DETENTS, detentOf } from '../sim/turbofan';
 import { isTurbo } from '../sim/dyno';
 import { IconPause, IconPlay, IconPower, IconSoundOff, IconSoundOn, IconStepBack, IconStepFwd } from './icons';
 
@@ -10,6 +12,8 @@ interface Props {
   throttle: number; setThrottle(v: number): void; setPedal(down: boolean): void; pedalDown: boolean;
   timeScale: number; setTimeScale(v: number): void; paused: boolean; setPaused(v: boolean): void; step(deg: number): void;
   running: boolean; cranking: boolean; setRunning(v: boolean): void;
+  /** One pull of the recoil cord by hand; absent on engines without one. */
+  yank?(): void;
   cold: boolean; coldStart(): void; soak(cold: boolean): void;
   view: ViewOptions; setView(v: ViewOptions): void;
   induction: InductionConfig; setInduction(v: InductionConfig): void;
@@ -75,16 +79,18 @@ export default function ControlDock(p: Props) {
         <Pedal down={p.pedalDown} setPedal={p.setPedal} />
         <div className="drive-main">
           <label className="field">
-            <span>Throttle <output className="num">{Math.round(p.throttle * 100)}%</output></span>
+            <span>{p.engine.jet ? 'Thrust lever' : 'Throttle'} <output className="num">{p.engine.jet ? `${detentOf(p.throttle)[1]} · ` : ''}{Math.round(p.throttle * 100)}%</output></span>
             <input type="range" min={0} max={1} step={0.01} value={p.throttle} onChange={ev => p.setThrottle(+ev.target.value)} />
           </label>
+          {p.engine.jet && <Seg<number> label="Thrust lever detent" value={DETENTS.find(([v]) => Math.abs(v - p.throttle) < 0.005)?.[0] ?? -1} onChange={p.setThrottle} options={DETENTS} />}
           <div className="row">
             <button className={p.running || p.cranking ? 'btn warn' : 'btn go'} onClick={() => p.setRunning(!p.running && !p.cranking)} title="Start / Stop">
-              <IconPower />{p.running ? 'Stop' : p.cranking ? 'Cranking' : 'Start'}
+              <IconPower />{p.running ? 'Stop' : p.cranking ? (p.engine.jet ? 'Starting' : 'Cranking') : 'Start'}
             </button>
+            {p.yank && !p.running && <button className="btn" onClick={p.yank} title="One pull by hand; a cold engine needs a second one">Yank cord</button>}
             {!p.engine.electric && <>
-              <button className="btn" onClick={p.coldStart} title="Stop, cool down to 20 °C and start again on the starter motor">Cold start</button>
-              <button className="btn" onClick={() => p.soak(!p.cold)} title={p.cold ? 'Bring coolant and oil up to temperature in a few seconds' : 'Cool the whole engine down to 20 °C'}>{p.cold ? 'Warm up' : 'Cold soak'}</button>
+              <button className="btn" onClick={p.coldStart} title={p.engine.jet ? 'Shut down and go through the whole start sequence' : 'Stop, cool down to 20 °C and start again on the starter'}>Cold start</button>
+              {!p.engine.jet && <button className="btn" onClick={() => p.soak(!p.cold)} title={p.cold ? 'Bring coolant and oil up to temperature in a few seconds' : 'Cool the whole engine down to 20 °C'}>{p.cold ? 'Warm up' : 'Cold soak'}</button>}
             </>}
             <button className={`btn ${p.audioOn ? 'on' : ''}`} onClick={p.toggleAudio} aria-pressed={p.audioOn}>
               {p.audioOn ? <IconSoundOn /> : <IconSoundOff />}{p.audioOn ? 'Sound on' : 'Sound off'}
@@ -107,7 +113,7 @@ export default function ControlDock(p: Props) {
           <button className={`btn icon-only ${p.paused ? 'on' : ''}`} onClick={() => p.setPaused(!p.paused)} aria-label={p.paused ? 'Resume' : 'Pause'} title={p.paused ? 'Resume (P)' : 'Pause (P)'}>
             {p.paused ? <IconPlay /> : <IconPause />}
           </button>
-          <button className="btn" onClick={() => p.step(-10)} title="Back 10° of crank"><IconStepBack />10°</button>
+          <button className="btn" onClick={() => p.step(-10)} title="Back 10°"><IconStepBack />10°</button>
           <button className="btn" onClick={() => p.step(1)} title="Forward 1° (.)"><IconStepFwd />1°</button>
           <button className="btn" onClick={() => p.step(10)} title="Forward 10°"><IconStepFwd />10°</button>
         </div>
@@ -116,10 +122,10 @@ export default function ControlDock(p: Props) {
       <section>
         <h3>Show</h3>
         <div className="checks">
-          {toggle('gas', p.engine.electric ? 'Phase current glow' : 'Gas and spark')}
-          {!p.engine.electric && !p.engine.rotary && !p.engine.verticalShaft && toggle('fluids', p.engine.look.finned ? 'Oil flow' : 'Oil and coolant flow')}
-          {!p.engine.rotary && toggle('valvetrain', p.engine.electric ? 'Reduction gears' : 'Cams and springs')}
-          {toggle('piping', p.engine.electric ? 'Inverter and HV cables' : 'Intake, exhaust and turbos')}
+          {toggle('gas', p.engine.jet ? 'Airflow and flame' : p.engine.electric ? 'Phase current glow' : 'Gas and spark')}
+          {!p.engine.electric && !p.engine.rotary && !p.engine.verticalShaft && !p.engine.twoStroke && !p.engine.jet && toggle('fluids', p.engine.look.finned ? 'Oil flow' : 'Oil and coolant flow')}
+          {!p.engine.rotary && !p.engine.twoStroke && !p.engine.jet && toggle('valvetrain', p.engine.electric ? 'Reduction gears' : 'Cams and springs')}
+          {toggle('piping', p.engine.jet ? 'Nacelle and ducts' : p.engine.electric ? 'Inverter and HV cables' : 'Intake, exhaust and turbos')}
           {toggle('wiring', 'Wiring and hoses')}
           {toggle('stand', 'Stand and floor')}
           {toggle('bloom', 'Bloom')}
@@ -132,7 +138,12 @@ export default function ControlDock(p: Props) {
 
       <Tuning {...p} />
 
-      {p.engine.electric ? (
+      {p.engine.jet ? (
+        <section>
+          <h3>Bypass</h3>
+          <p className="muted dock-note">{p.engine.jet.bpr} kg of air goes round the core for every kilogram through it, and makes most of the thrust. The core&apos;s compressors already reach {p.engine.jet.opr}:1, so there is nothing for a turbo to add.</p>
+        </section>
+      ) : p.engine.electric ? (
         <section>
           <h3>Drive unit</h3>
           <p className="muted dock-note">Electric: no induction to tune. {p.engine.electric.rotor === 'eesm' ? 'The rotor is a wound electromagnet, fed with DC through slip rings and carbon brushes: no magnets and no rare earths.' : 'Full torque from 0 rpm, the inverter limits current; above base speed it holds constant power.'}</p>
@@ -182,15 +193,25 @@ function Tuning(p: Props) {
         : 'The motor drives the wheels through one fixed reduction: no clutch, full torque from 0 rpm, regen on lift-off. Floor it from a stop to time 0–100 km/h.'}</p>
     </section>
   );
+  if (e.jet) return (
+    <section>
+      <h3>Start and limits</h3>
+      <Weight t={t} set={set} label="Shaft inertia" />
+      <label className="chk"><input type="checkbox" checked={p.view.mountFlex} onChange={ev => p.setView({ ...p.view, mountFlex: ev.target.checked })} /><span>Mount flex</span></label>
+      <p className="muted dock-note">Bleed air turns N3 through the gearbox under the fan case. Fuel and igniters at 25 % N3, valve shut at 50 %. TGT limits: {e.jet.tgt.start} °C starting, {e.jet.tgt.mct} continuous, {e.jet.tgt.toga} for five minutes, {e.jet.tgt.over} over-temperature. The start runs about three times faster than the real one.</p>
+    </section>
+  );
   const factory = defaultTune(e);
   const ecuStock = t.fuel === factory.fuel && t.lambda === factory.lambda && t.timing === factory.timing;
   const gb = gearboxOf(e, t);
-  const stoich = FUELS[e.diesel ? 'diesel' : t.fuel].stoich;
+  const stoich = FUELS[t.fuel].stoich, starters = startersOf(e);
   return (
     <section className="tuning">
       <Seg<'drive' | 'ecu' | 'exhaust'> label="Tuning page" value={tab} onChange={setTab} options={[['drive', 'Drive'], ['ecu', 'Fuel & ECU'], ['exhaust', 'Exhaust']]} />
       {tab === 'drive' && <>
         <Seg<Tune['mode']> label="Test mode" value={t.mode} onChange={mode => set({ mode })} options={[['free', 'Free rev'], ['dyno', 'Dyno brake'], ['road', 'Road load']]} />
+        <Weight t={t} set={set} label="Flywheel weight" />
+        {starters.length > 1 && <Seg<Tune['starter']> label="Starter" value={starterOf(e, t)} onChange={starter => set({ starter })} options={starters.map(k => [k, STARTER_LABEL[k]])} />}
         {t.mode === 'dyno' && (
           <label className="field">
             <span>Absorber holds <output className="num">{t.dynoRpm.toLocaleString('en-US')} rpm</output></span>
@@ -244,16 +265,16 @@ function Tuning(p: Props) {
           <p className="muted dock-note">{FUELS.diesel.label}, stoich {FUELS.diesel.stoich}:1. Compression ignition: torque follows injected fuel and boost, lean at light load, no spark to knock.</p>
         ) : <>
           <select value={t.fuel} aria-label="Fuel" onChange={ev => set({ fuel: ev.target.value as FuelId })}>
-            {(['regular', 'premium', 'e85', 'race'] as FuelId[]).map(f => <option key={f} value={f}>{FUELS[f].label} · {FUELS[f].stoich}:1</option>)}
+            {fuelsFor(e).map(f => <option key={f} value={f}>{FUELS[f].label} · {FUELS[f].stoich}:1</option>)}
           </select>
           <label className="field">
             <span>Target WOT λ <output className="num">{t.lambda.toFixed(2)} · AFR {(t.lambda * stoich).toFixed(1)}</output></span>
             <input type="range" min={0.72} max={1.15} step={0.01} value={t.lambda} onChange={ev => set({ lambda: +ev.target.value })} />
           </label>
-          <label className="field">
+          {e.glow ? <p className="muted dock-note">Glow ignition: no spark to time. The plug&apos;s heat range and the nitro content set when it lights; more nitro makes more power and runs closer to detonation.</p> : <label className="field">
             <span>Ignition timing <output className="num">{t.timing > 0 ? '+' : ''}{t.timing}° {t.timing < 0 ? 'retard' : t.timing > 0 ? 'advance' : 'MBT'}</output></span>
             <input type="range" min={-12} max={12} step={1} value={t.timing} onChange={ev => set({ timing: +ev.target.value })} />
-          </label>
+          </label>}
           <button className="btn ghost" disabled={ecuStock} onClick={() => set({ fuel: factory.fuel, lambda: factory.lambda, timing: factory.timing })}>Reset to stock map</button>
         </>}
       </>}
@@ -266,5 +287,15 @@ function Tuning(p: Props) {
         <p className="muted dock-note">Sound only: the tailpipe length, reflection and muffler change; the dyno stays the same.</p>
       </>}
     </section>
+  );
+}
+
+/** Flywheel mass against standard: a light one revs and drops faster, a heavy one carries the engine along. */
+function Weight({ t, set, label }: { t: Tune; set(p: Partial<Tune>): void; label: string }) {
+  return (
+    <label className="field">
+      <span>{label} <output className="num">{t.flywheel < 0.95 ? 'Lightweight' : t.flywheel > 1.05 ? 'Heavy' : 'Standard'} · {Math.round(t.flywheel * 100)}%</output></span>
+      <input type="range" min={0.4} max={2} step={0.05} value={t.flywheel} onChange={ev => set({ flywheel: +ev.target.value })} />
+    </label>
   );
 }

@@ -114,7 +114,20 @@ export function buildPiping(d: Dims, ind: InductionConfig, mats: Materials, ext:
   interface Turbo { sd: number; T: V3; out: V3 }
   const turbos: Turbo[] = [];
   const vband = (at: V3, dir: V3, rad: number) => vbandOn(bin, mats.steel, B, at, dir, rad);
+  /** Chiron: the turbos lie across the engine, compressors outward, and the downpipes leave at the belt end through one rectangular flange a side. */
+  const across = e.layout === 'W', carbon = across ? dress(ext('#6a6d70', 0.45, 0.35, 0.4), 'carbon', 1.2) : dark, black = new THREE.MeshStandardMaterial({ color: 0x232120, metalness: 0.75, roughness: 0.32 });
+  const flex = dress(new THREE.MeshStandardMaterial({ color: 0xa88a4e, metalness: 0.85, roughness: 0.4 }), 'braid', 2.5); own.push(black, flex);
   const downpipe = (T: V3, sx: number) => {
+    if (across) {
+      const front = T.z < (zMin + zMax) / 2, k = front ? 0 : 1, zF = zMin - 1.25 * B, p0 = T.clone().add(V(-sx * 0.22 * B, 0, 0)), end = V(T.x - sx * (0.5 + 0.36 * k) * B, 1.05 * B, zF);
+      const low = T.y - (0.25 + 0.5 * k) * B, x = T.x - sx * (0.95 + 0.5 * k) * B;
+      const c = pipe([p0, p0.clone().add(V(-sx * 0.3 * B, -0.04 * B, 0)), V(x, low, T.z - 0.5 * B), V(x, low, zMin - 0.05 * B), V((x + end.x) / 2, (low + end.y) / 2, zMin - 0.55 * B), V(end.x, end.y, zF + 0.4 * B), end], 0.2 * B, black, 80, { open: 'b' });
+      vband(p0.clone().add(V(-sx * 0.1 * B, 0, 0)), V(1, 0, 0), 0.2 * B);
+      const u = front ? 0.62 : 0.7; pipe([0, 0.03, 0.06, 0.09, 0.12].map(q => c.getPointAt(u + q)), 0.232 * B, flex, 24); for (const q of [u, u + 0.12]) coupleRing(c.getPointAt(q), c.getTangentAt(q), 0.24 * B);
+      const o = c.getPointAt(0.3); sites.o2.push({ p: o, out: V(sx, 0.4, 0).normalize(), clip: T.clone().add(V(-sx * 0.55 * B, 0.75 * B, -0.35 * B)), soft });
+      if (!k) for (const [w, h, m, z] of [[1.0, 0.9, black, 0], [0.9, 0.8, mats.steel, -0.045]] as const) mesh(frameGeo(w * B, h * B, 0.05 * B), m, V(end.x - sx * 0.18 * B, end.y, zF + z * B));
+      tip(end); return;
+    }
     const p0 = T.clone().add(V(0, 0, 0.22 * B)), end = V(T.x + sx * 0.1 * B, T.y - 1.5 * B, Math.max(T.z + 1.7 * B, zMax + 0.9 * B));
     const c = pipe([p0, p0.clone().add(V(0, 0, 0.3 * B)), p0.clone().add(V(0, -0.75 * B, 0.65 * B)), V(end.x, end.y, end.z - 0.7 * B), end], 0.19 * B, down, 36, { open: 'b' });
     vband(p0.clone().add(V(0, 0, 0.09 * B)), V(0, 0, 1), 0.19 * B);
@@ -122,27 +135,37 @@ export function buildPiping(d: Dims, ind: InductionConfig, mats: Materials, ext:
     const p = c.getPointAt(0.155); sites.o2.push({ p, out: V(sx, 0.25, 0).normalize(), clip: T.clone().add(V(sx * 0.1 * B, 0.62 * B, -0.42 * B)), soft });
     tip(end);
   };
+  const coupleRing = (at: V3, dir: V3, r: number) => rod(mats.steel, at.clone().addScaledVector(dir, -0.03 * B), at.clone().addScaledVector(dir, 0.03 * B), r, 24);
+  /** Rounded rectangular flange with one opening. */
+  const frameGeo = (w: number, h: number, t: number) => {
+    const rr = (s: THREE.Path, w: number, h: number, r: number) => { s.moveTo(-w / 2 + r, -h / 2); s.lineTo(w / 2 - r, -h / 2); s.quadraticCurveTo(w / 2, -h / 2, w / 2, -h / 2 + r); s.lineTo(w / 2, h / 2 - r); s.quadraticCurveTo(w / 2, h / 2, w / 2 - r, h / 2); s.lineTo(-w / 2 + r, h / 2); s.quadraticCurveTo(-w / 2, h / 2, -w / 2, h / 2 - r); s.lineTo(-w / 2, -h / 2 + r); s.quadraticCurveTo(-w / 2, -h / 2, -w / 2 + r, -h / 2); };
+    const s = new THREE.Shape(), q = new THREE.Path(); rr(s, w, h, 0.09 * B); rr(q, w * 0.82, h * 0.6, 0.14 * B); s.holes.push(q);
+    return new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: false, curveSegments: 8 });
+  };
   const addTurbo = (sd: number, T: V3) => {
+    // offsets below are for a compressor facing the belt end (−z); O turns them with a turbo that faces outward
+    const th = across ? -sd * Math.PI / 2 : 0, O = (x: number, y: number, z: number) => V(x, y, z).applyAxisAngle(UP, th);
     const { group: tg, wheel } = turboAssembly(B, mats);
-    tg.position.copy(T); tg.rotation.y = Math.PI; into.add(tg); wheels.push(wheel);      // turbine to the back, compressor to the front
+    tg.position.copy(T); tg.rotation.y = Math.PI + th; into.add(tg); wheels.push(wheel);      // turbine to the back, compressor to the front
     downpipe(T, sd);
-    filter(T.clone().add(V(0, 0, -0.6 * B)), V(0, 0, -1));
+    if (!across) filter(T.clone().add(V(0, 0, -0.6 * B)), V(0, 0, -1));
+    else { mesh(new RoundedBoxGeometry(0.62 * B, 0.09 * B, 0.95 * B, 3, 0.03 * B), core, T.clone().add(O(sd * 0.3 * B, -0.66 * B, 0))); rod(core, T.clone().add(O(sd * 0.3 * B, -0.66 * B, 0)), T.clone().add(O(sd * 0.3 * B, -0.3 * B, 0)), 0.09 * B, 10); }
     // wastegate (or vane) actuator under the compressor, its rod on the lever at the turbine
-    const s = Math.sign(T.x) || 1, can = T.clone().add(V(s * 0.3 * B, -0.56 * B, -0.42 * B)), lever = T.clone().add(V(s * 0.36 * B, -0.4 * B, 0.1 * B));
-    rod(mats.compressor, can.clone().add(V(0, 0, -0.09 * B)), can.clone().add(V(0, 0, 0.09 * B)), 0.14 * B, 24); rod(mats.steel, can.clone().add(V(0, 0, -0.025 * B)), can.clone().add(V(0, 0, 0.025 * B)), 0.155 * B, 24);
-    rod(mats.steel, can.clone().add(V(0, 0.05 * B, 0)), T.clone().add(V(s * 0.1 * B, -0.2 * B, -0.42 * B)), 0.035 * B, 8);
-    rod(mats.steel, can, lever, 0.018 * B, 8); rod(mats.turbo, lever, T.clone().add(V(s * 0.24 * B, -0.12 * B, 0.1 * B)), 0.035 * B, 8);
-    sites.actuators.push({ p: can.clone().add(V(0, 0, -0.09 * B)), dir: V(0, 0, -1), soft });
-    if (!e.diesel) { soft.rod(H.metal, T.clone().add(V(s * 0.22 * B, 0.06 * B, -0.45 * B)), T.clone().add(V(s * 0.39 * B, 0.1 * B, -0.45 * B)), 0.03 * B); soft.run(H.rubber, [can.clone().add(V(s * 0.08 * B, 0, -0.08 * B)), can.clone().add(V(s * 0.12 * B, 0.03 * B, -0.24 * B)), T.clone().add(V(s * 0.56 * B, -0.1 * B, -0.52 * B)), T.clone().add(V(s * 0.38 * B, 0.1 * B, -0.45 * B))], 0.024 * B); }
+    const s = Math.sign(T.x) || 1, can = T.clone().add(O(s * 0.3 * B, -0.56 * B, -0.42 * B)), lever = T.clone().add(O(s * 0.36 * B, -0.4 * B, 0.1 * B));
+    rod(mats.compressor, can.clone().add(O(0, 0, -0.09 * B)), can.clone().add(O(0, 0, 0.09 * B)), 0.14 * B, 24); rod(mats.steel, can.clone().add(O(0, 0, -0.025 * B)), can.clone().add(O(0, 0, 0.025 * B)), 0.155 * B, 24);
+    rod(mats.steel, can.clone().add(O(0, 0.05 * B, 0)), T.clone().add(O(s * 0.1 * B, -0.2 * B, -0.42 * B)), 0.035 * B, 8);
+    rod(mats.steel, can, lever, 0.018 * B, 8); rod(mats.turbo, lever, T.clone().add(O(s * 0.24 * B, -0.12 * B, 0.1 * B)), 0.035 * B, 8);
+    sites.actuators.push({ p: can.clone().add(O(0, 0, -0.09 * B)), dir: O(0, 0, -1), soft });
+    if (!e.diesel) { soft.rod(H.metal, T.clone().add(O(s * 0.22 * B, 0.06 * B, -0.45 * B)), T.clone().add(O(s * 0.39 * B, 0.1 * B, -0.45 * B)), 0.03 * B); soft.run(H.rubber, [can.clone().add(O(s * 0.08 * B, 0, -0.08 * B)), can.clone().add(O(s * 0.12 * B, 0.03 * B, -0.24 * B)), T.clone().add(O(s * 0.56 * B, -0.1 * B, -0.52 * B)), T.clone().add(O(s * 0.38 * B, 0.1 * B, -0.45 * B))], 0.024 * B); }
     // oil to and from the bearings: braided feed from the main gallery over the top, wide drain falling back to the sump
-    const wall = V(s * cc, Math.max(-0.75 * cc, Math.min(0.1 * cc, T.y - 0.9 * B)), THREE.MathUtils.clamp(T.z - 0.36 * B, zMin + 0.2 * B, zMax - 0.2 * B)), chra = T.clone().add(V(0, 0, -0.17 * B));
+    const wall = V(s * cc, Math.max(-0.75 * cc, Math.min(0.1 * cc, T.y - 0.9 * B)), THREE.MathUtils.clamp(T.z - 0.36 * B, zMin + 0.2 * B, zMax - 0.2 * B)), chra = T.clone().add(O(0, 0, -0.17 * B));
     const feed = wall.clone().add(V(0, 0.22 * B, -0.12 * B));
     for (const q of [feed, wall]) soft.cyl(H.metal, q.clone().add(V(s * 0.03 * B, 0, 0)), V(1, 0, 0), 0.075 * B, 0.12 * B, 6);
-    soft.run(H.braid, [feed, feed.clone().add(V(s * 0.25 * B, 0.02 * B, 0)), T.clone().add(V(-s * 0.62 * B, -0.3 * B, -0.34 * B)), T.clone().add(V(-s * 0.42 * B, 0.42 * B, -0.24 * B)), chra.clone().add(V(0, 0.4 * B, 0)), chra.clone().add(V(0, 0.2 * B, 0))], 0.026 * B);
+    soft.run(H.braid, [feed, feed.clone().add(V(s * 0.25 * B, 0.02 * B, 0)), T.clone().add(O(-s * 0.62 * B, -0.3 * B, -0.34 * B)), T.clone().add(O(-s * 0.42 * B, 0.42 * B, -0.24 * B)), chra.clone().add(V(0, 0.4 * B, 0)), chra.clone().add(V(0, 0.2 * B, 0))], 0.026 * B);
     soft.run(H.rubber, [chra.clone().add(V(0, -0.2 * B, 0)), chra.clone().add(V(0, -0.5 * B, 0)), wall.clone().add(V(s * 0.45 * B, 0.08 * B, 0)), wall], 0.055 * B);
     soft.clamp(H.metal, chra.clone().add(V(0, -0.34 * B, 0)), UP, 0.055 * B); soft.clamp(H.metal, wall.clone().add(V(s * 0.14 * B, 0.01 * B, 0)), V(1, 0, 0), 0.055 * B);
     soft.cyl(H.metal, chra.clone().add(V(0, 0.24 * B, 0)), UP, 0.05 * B, 0.09 * B, 6);
-    turbos.push({ sd, T, out: T.clone().add(V(0, 0.34 * B, -0.36 * B)) });
+    turbos.push({ sd, T, out: T.clone().add(O(0, 0.34 * B, -0.36 * B)) });
   };
 
   let crossFrom: V3 | null = null;
@@ -184,7 +207,8 @@ export function buildPiping(d: Dims, ind: InductionConfig, mats: Materials, ext:
         const C1 = header(cs, es, C0, axis, 0.42 * B, (c, end) => {
           const off = (d.zOf(c.row) - zt) / d.rowGap; return Math.abs(off) < 0.3 ? [] : [L(c.bankDeg, es * (faceX + 0.42 * B), portY - 0.12 * B + 0.1 * B * (Math.abs(off) - 1), end.z + (d.zOf(c.row) - end.z) * 0.55)];
         });
-        addTurbo(es, C1.clone().addScaledVector(axis, 0.3 * B));
+        if (across) { const T = C1.clone().add(V(es * 0.3 * B, -0.85 * B, 0)); pipe([C1.clone(), C1.clone().addScaledVector(axis, 0.18 * B), T.clone().add(V(0, 0.52 * B, 0)), T.clone().add(V(0, 0.2 * B, 0))], 0.155 * B, mats.pipeHot, 20); vband(T.clone().add(V(0, 0.44 * B, 0)), UP, 0.155 * B); addTurbo(es, T); }
+        else addTurbo(es, C1.clone().addScaledVector(axis, 0.3 * B));
       }
       if (crossFrom) crossover(crossFrom, L(g.bBar, es * (faceX + 0.92 * B), portY - 0.42 * B, (g.z0 + g.z1) / 2).addScaledVector(axis, 0.2 * B));
       continue;
@@ -217,7 +241,7 @@ export function buildPiping(d: Dims, ind: InductionConfig, mats: Materials, ext:
   // ================= intake =================
   const chargeCoolers: V3[][] = [];                                                          // coolant's way through each water-to-air cooler
   const addBelt = (b: ReturnType<typeof beltAround>) => { into.add(b.mesh); belts.push(b); };
-  const kind = look.intake ?? 'plenum', bodies: { sd: number; p: V3 }[] = [];                 // charge pipes end on these throttle bodies
+  const kind = look.intake ?? 'plenum', bodies: { sd: number; p: V3 }[] = [], bodiesY: number[] = [];                 // charge pipes end on these throttle bodies
   const FWD = V(0, 0, -1);
   const plenumMat = look.carbon ? dress(ext('#6a6d70', 0.42, 0.4, 0.35), 'carbon', 1.2) : mats.pipeCold;
   const runnerR = 0.115 * B;
@@ -273,6 +297,71 @@ export function buildPiping(d: Dims, ind: InductionConfig, mats: Materials, ext:
     for (const sd of [-1, 1]) sites.plenums.push({ sd, c: P.clone().add(V(sd * 0.36 * B, 0.372 * B, 0)), n: UP.clone(), up: V(-sd, 0, 0), len, group: into });
     for (const c of d.cyls) { const [a, b] = [L(c.bankDeg, -Math.sign(c.bankDeg) * (faceX - 0.05 * B), portY, d.zOf(c.row)), L(c.bankDeg, -Math.sign(c.bankDeg) * (faceX + 0.24 * B), portY + 0.08 * B, d.zOf(c.row))], s = Math.sign(a.x); pipe([a, b, V(s * 0.42 * W, P.y - 0.1 * B, Math.max(P.z - len * 0.46, Math.min(P.z + len * 0.46, a.z)))], runnerR * 1.15, mats.pipeCold, 18); }
     const body = P.clone().setZ(P.z - len / 2 - 0.1 * B); throttle(body, FWD); pipe([body, body.clone().add(V(0, 0, -0.45 * B))], 0.2 * B, dark, 8); filter(body.clone().add(V(0, 0, -0.42 * B)), FWD);
+  } else if (across && turbo) {
+    // Chiron, from photos of the engine on its stand: a level water-to-air cooler over each bank under a silver and carbon lid,
+    // fed at the gearbox end; at the belt end two carbon S-pipes lead the cooled air to the throttles of the plenum between them
+    const top = (g: SideGroup) => { const x = -g.sd * g.w / 2, y = deck + headH + coverH; return L(g.bBar, x, y, 0).y; }, y0 = Math.max(...sideGroups.map(top)) + 0.16 * B;
+    const zc = (sideGroups[0].z0 + sideGroups[0].z1 + sideGroups[1].z0 + sideGroups[1].z1) / 4, len = sideGroups[0].z1 - sideGroups[0].z0 + 0.9 * B, X = 1.78 * B, W = 1.3 * B, H = 0.86 * B, yc = y0 + H / 2, zF = zc - len / 2, zR = zc + len / 2;
+    const alloy = dress(ext('#aeb0ae', 0.3, 0.42, 0.75), 'sand', 0.9), silver = dress(ext('#c4c6c4', 0.45, 0.36, 0.7), 'sand', 0.4);
+    bodiesY.push(yc);
+    /** Solid of one side view (z, y), `w` wide, its edges rounded. */
+    const side = (pts: [number, number][], w: number, bev = 0.035 * B) => {
+      const s = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y))); return boxUV(new THREE.ExtrudeGeometry(s, { depth: w - 2 * bev, bevelSize: bev, bevelThickness: bev, bevelSegments: 3 }).rotateY(-Math.PI / 2).translate(w / 2 - bev, 0, 0));
+    };
+    /** Weave at its real size: the tile repeats every 40 mm or so. */
+    const weave = (o: THREE.Mesh, u: number, v = u) => { const q = o.geometry.attributes.uv; for (let i = 0; i < q.count; i++) q.setXY(i, q.getX(i) * u, q.getY(i) * v); return o; };
+    for (const g of sideGroups) {
+      const sd = g.sd, x = sd * X;
+      section(`intake${sd}`, V(0.9 * sd, 2.9, 0), riseMid());
+      mesh(new RoundedBoxGeometry(W, H, len, 4, 0.07 * B), alloy, V(x, yc, zc));
+      for (const q of [-1, 1]) {
+        bin.add(alloy, new RoundedBoxGeometry(0.1 * B, 0.09 * B, len + 0.1 * B, 2, 0.03 * B), x + q * W / 2, y0 + 0.05 * B, zc);                    // foot rail
+        for (const z of [-0.42, -0.16, 0.2, 0.42]) bin.add(alloy, side([[-0.1 * B, 0], [0.1 * B, 0], [0.045 * B, H * 0.86], [-0.045 * B, H * 0.86]], 0.1 * B, 0.015 * B), x + q * (W / 2 + 0.02 * B), y0 + 0.04 * B, zc + z * len);
+      }
+      // cooler matrix inside, seen in X-ray and in the clipped view
+      for (let i = 0; i < 16; i++) bin.add(core, new THREE.BoxGeometry(W * 0.84, H * 0.72, 0.035 * B), x, yc, zc - len * 0.4 + (i * len * 0.8) / 15);
+      // lid: sloped nose with the plaque, silver spine, carbon shoulders over the rear half
+      const yT = y0 + H - 0.2 * B, a = zF - 0.1 * B, b = zR + 0.08 * B, h = 0.52 * B, nose = 0.95 * B, tail = 0.5 * B;
+      const cutAt = (z: number) => yT + (z < a + nose ? 0.24 * B + ((z - a) / nose) * (h - 0.24 * B) : h);
+      const poly = (from: number, o: number): [number, number][] => [[from, yT - o], [from, cutAt(from) + o], ...(from < a + nose ? [[a + nose, yT + h + o] as [number, number]] : []), [b - tail, yT + h + o], [b + o, yT + 0.2 * B + o], [b + o, yT - o]];
+      mesh(side(poly(a, 0), 1.44 * B, 0.06 * B), silver, V(x, 0, 0));
+      for (const q of [-1, 1]) weave(mesh(side(poly(zc - 0.02 * len, 0.05 * B), 0.46 * B, 0.05 * B), carbon, V(x + q * 0.52 * B, 0, 0)), 3);
+      weave(mesh(side([[b - tail - 0.2 * B, yT + h * 0.4], [b - tail - 0.2 * B, yT + h + 0.055 * B], [b - tail, yT + h + 0.055 * B], [b + 0.055 * B, yT + 0.2 * B + 0.055 * B], [b + 0.055 * B, yT]], 0.7 * B, 0.03 * B), carbon, V(x, 0, 0)), 3);
+      for (const [qx, qz] of [[0.4, a + nose + 0.25 * B], [-0.4, a + nose + 0.25 * B]] as const) { bin.add(dark, new THREE.CylinderGeometry(0.085 * B, 0.085 * B, 0.03 * B, 20), x + qx * B, yT + h + 0.062 * B, qz); bin.add(mats.steel, new THREE.CylinderGeometry(0.05 * B, 0.05 * B, 0.05 * B, 6), x + qx * B, yT + h + 0.06 * B, qz); }
+      const n = V(0, nose, -(h - 0.24 * B)).normalize(); sites.plenums.push({ sd, c: V(x, (cutAt(a) + cutAt(a + nose)) / 2, a + nose / 2).addScaledVector(n, 0.062 * B), n, up: V(0, -n.z, n.y), len: nose, group: into });
+      // struts down to the cam cover, and the coolant unions at the belt end
+      for (const z of [-0.36, 0.36]) rod(alloy, V(x + sd * W * 0.52, y0 + 0.06 * B, zc + z * len), L(g.bBar, sd * g.w * 0.34, deck + headH + coverH * 0.9, zc + z * len), 0.05 * B, 10);
+      for (const q of [-0.36, 0.36]) rod(core, V(x + q * B, y0 + 0.2 * B, zF + 0.03 * B), V(x + q * B, y0 + 0.2 * B, zF - 0.2 * B), 0.07 * B, 16);
+      chargeCoolers.push([V(x - 0.36 * B, y0 + 0.2 * B, zF - 0.16 * B), V(x - 0.36 * B, yc, zc + 0.36 * len), V(x + 0.36 * B, yc, zc + 0.36 * len), V(x + 0.36 * B, y0 + 0.2 * B, zF - 0.16 * B)]);
+    }
+    // belt end: ribbed front covers, the coolant bridge between the heads, oil filter and cooler low down
+    section('front', V(0, 0, -2.6), V(0, 0, -1.6 * B));
+    const zH = sideGroups[0].z0 - d.headW / 2, zP = Math.min(zH, sideGroups[1].z0 - d.headW / 2) - 0.04 * B;
+    for (const g of sideGroups) {
+      const F = new THREE.Matrix4().makeRotationZ(-g.bBar * DEG), w = g.w * 0.8, y = deck + headH * 0.5, zf = g.z0 - d.headW / 2 - 0.035 * B;
+      bin.add(alloy, new RoundedBoxGeometry(w, headH * 0.84, 0.1 * B, 3, 0.05 * B), 0, y, zf, F);
+      for (const k of [-0.34, 0, 0.34]) bin.add(alloy, new RoundedBoxGeometry(0.05 * B, headH * 0.7, 0.07 * B, 2, 0.02 * B), k * w, y, zf - 0.07 * B, F);
+      for (const a of [-1, 1]) for (const b of [-1, 1]) { bin.add(alloy, new THREE.CylinderGeometry(0.075 * B, 0.09 * B, 0.12 * B, 16).rotateX(Math.PI / 2), a * w * 0.45, y + b * headH * 0.34, zf - 0.03 * B, F); bin.add(mats.steel, new THREE.CylinderGeometry(0.045 * B, 0.045 * B, 0.05 * B, 6).rotateX(Math.PI / 2), a * w * 0.45, y + b * headH * 0.34, zf - 0.11 * B, F); }
+      for (const [k, tilt] of [[-0.24, 0.55], [0.24, -0.55], [0, 0]] as const) bin.add(alloy, new RoundedBoxGeometry(0.055 * B, (deck - 1.25 * B) * 0.9, 0.08 * B, 2, 0.02 * B).rotateZ(tilt), k * g.w * 0.5, (deck + 1.2 * B) / 2, zf + 0.02 * B, F);
+    }
+    const ends = sideGroups.map(g => L(g.bBar, -g.sd * g.w * 0.3, deck + headH * 0.34, g.z0 - d.headW / 2 - 0.02 * B)), hub = V(0, deck * 0.92, zP - 0.42 * B);
+    for (const q of ends) pipe([q, q.clone().add(V(0, 0, -0.3 * B)), q.clone().lerp(hub, 0.55).setZ(hub.z), hub], 0.13 * B, mats.pipeCharge, 30);
+    bin.add(alloy, new THREE.SphereGeometry(0.24 * B, 24, 16), hub.x, hub.y, hub.z); rod(alloy, hub, V(0, hub.y + 0.02 * B, zP + 0.3 * B), 0.13 * B, 20);
+    rod(mats.steel, hub.clone().add(V(0, 0.18 * B, 0)), hub.clone().add(V(0, 0.36 * B, 0)), 0.15 * B, 24); rod(alloy, hub.clone().add(V(0, 0.36 * B, 0)), hub.clone().add(V(0, 0.43 * B, 0)), 0.2 * B, 24);
+    const oil = V(-1.0 * B, -0.85 * B, zMin - 0.05 * B); rod(alloy, oil, oil.clone().add(V(0, 0, -0.3 * B)), 0.3 * B, 28); rod(mats.steel, oil.clone().add(V(0, 0, -0.3 * B)), oil.clone().add(V(0, 0, -0.42 * B)), 0.26 * B, 28); rod(dark, oil.clone().add(V(0, 0, -0.42 * B)), oil.clone().add(V(0, 0, -1.02 * B)), 0.27 * B, 28); rod(dark, oil.clone().add(V(0, 0, -1.02 * B)), oil.clone().add(V(0, 0, -1.14 * B)), 0.1 * B, 6);
+    // plenum in the middle: ribbed carbon lid on an alloy lower half, sixteen runners down into the vee
+    section('intake', V(0, 2.2, 0), riseMid());
+    const PW = 1.7 * B, py = y0 - 0.02 * B, pl = len * 0.94;
+    mesh(new RoundedBoxGeometry(PW, 0.5 * B, pl, 4, 0.14 * B), alloy, V(0, py, zc)); weave(mesh(boxUV(new RoundedBoxGeometry(PW * 0.98, 0.42 * B, pl * 0.98, 5, 0.12 * B)), carbon, V(0, py + 0.36 * B, zc)), 3);
+    for (let i = 0; i < 9; i++) if (i !== 4) bin.add(i % 2 ? silver : carbon, new RoundedBoxGeometry(0.07 * B, 0.07 * B, pl * 0.86, 2, 0.025 * B), (i - 4) * 0.15 * B, py + 0.575 * B, zc);
+    bin.add(silver, new RoundedBoxGeometry(0.24 * B, 0.05 * B, pl * 0.86, 2, 0.02 * B), 0, py + 0.575 * B, zc);
+    sites.plenums.push({ sd: 0, c: V(0, py + 0.602 * B, zc), n: UP.clone(), up: V(1, 0, 0), len: pl, group: into });
+    for (const c of d.cyls) { const p = port(c), s = Math.sign(p[1].x); pipe([...p, V(s * PW * 0.36, py - 0.42 * B, p[0].z), V(s * PW * 0.32, py - 0.1 * B, THREE.MathUtils.clamp(p[0].z, zc - pl * 0.46, zc + pl * 0.46))], runnerR, mats.pipeCold, 18); }
+    for (const sd of [-1, 1]) {
+      const body = V(sd * 0.4 * B, py + 0.2 * B, zc - pl / 2 - 0.09 * B); throttle(body, FWD); const at = V(sd * X * 0.98, yc + 0.02 * B, zF);
+      const c = pipe([at.clone().add(V(0, 0, 0.05 * B)), at.clone().add(V(0, 0, -0.35 * B)), V(sd * 1.5 * B, yc - 0.04 * B, zF - 0.78 * B), V(sd * 0.75 * B, yc - 0.12 * B, zF - 0.86 * B), body.clone().add(V(0, 0, -0.5 * B)), body.clone()], 0.235 * B, carbon, 72); weave(into.children[into.children.length - 1] as THREE.Mesh, 5, 3);
+      coupleRing(body.clone().add(V(0, 0, -0.14 * B)), FWD, 0.262 * B); coupleRing(c.getPointAt(0.12), c.getTangentAt(0.12), 0.255 * B); coupleRing(at.clone().add(V(0, 0, -0.04 * B)), FWD, 0.29 * B);
+    }
   } else for (const g of sideGroups) {
     const is = -g.sd, z0 = g.z0, z1 = g.z1, zc = (z0 + z1) / 2;
     section(`intake${g.sd}`, two ? V(0, 2.2, 0) : L(g.bBar, 1.9 * is, 0.4, 0), riseOf(g));
@@ -348,7 +437,19 @@ export function buildPiping(d: Dims, ind: InductionConfig, mats: Materials, ext:
     for (const b of bodies) chargeTo([o, o.clone().add(V(0.02 * B, 0.7 * B, 0)), V((o.x + b.p.x) / 2, Math.max(o.y + 0.9 * B, b.p.y + 0.1 * B), Math.min(b.p.z, o.z) - 0.6 * B)], b.p, b.sd);
   } else if (turbo) {
     const near = (sd: number) => bodies.find(b => b.sd === sd) ?? bodies[0];
-    if (look.tmic) {
+    if (across) {
+      // each side: two alloy pipes rise from the compressors, webbed together, and sweep over the timing cover into the back of the cooler
+      for (const sd of [-1, 1]) {
+        section(`charge${sd}`, V(1.5 * sd, 0, 1.4), riseMid());
+        const g = sideGroups.find(q => q.sd === sd)!, site = sites.plenums.find(q => q.sd === sd)!, x = site.c.x, zR = (g.z0 + g.z1) / 2 + (g.z1 - g.z0 + 0.9 * B) / 2, y = Math.max(...bodiesY) + 0.05 * B, curves: THREE.CatmullRomCurve3[] = [];
+        turbos.filter(t => t.sd === sd).sort((p, q) => p.T.z - q.T.z).forEach((t, k) => {
+          const o = k ? -1 : 1, X = Math.max(Math.abs(t.out.x), 4.05 * B) * sd, s = sd * 0.34 * B * o;
+          const c = pipe([t.out, t.out.clone().add(V(0, 0.55 * B, 0)), V(X + sd * 0.05 * B, 1.35 * B, t.out.z + 0.45 * B), V(sd * 3.75 * B + s * 0.4, 2.85 * B, zR - 0.5 * B + (k ? 0.2 : 0) * B), V(sd * 3.0 * B + s, y - 0.12 * B + (k ? -0.12 : 0.12) * B, zR + 0.5 * B), V(x + s * 1.0 + sd * 0.3 * B, y, zR + 0.62 * B), V(x + s, y, zR + 0.3 * B), V(x + s, y, zR - 0.04 * B)], 0.185 * B, mats.pipeCharge, 90);
+          coupler(c.getPointAt(0.07), c.getTangentAt(0.07), 0.185 * B); coupler(c.getPointAt(0.45), c.getTangentAt(0.45), 0.185 * B); coupler(t.out, V(0, 1, 0), 0.185 * B); coupler(V(x + s, y, zR + 0.06 * B), FWD, 0.185 * B); curves.push(c);
+        });
+        if (curves[1]) for (const u of [0.24, 0.3]) rod(mats.pipeCharge, curves[0].getPointAt(u), curves[1].getPointAt(u - 0.02), 0.045 * B, 10);
+      }
+    } else if (look.tmic) {
       // Subaru: air-to-air cooler lying on top of the engine under the bonnet scoop
       section('cooler', V(0, 3, 0), riseMid());
       const y = Math.max(...bodies.map(b => b.p.y)) + 0.7 * B, zc = (zMin + zMax) / 2, len = (zMax - zMin) * 0.7;

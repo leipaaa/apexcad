@@ -3,13 +3,15 @@ import { flushSync } from 'react-dom';
 import type { EnginePreset, InductionConfig, SimState, Tune, ViewOptions } from './types/engine';
 import { ENGINES } from './data/engines';
 import { buildCylinders } from './sim/kinematics';
-import { advance, gearboxOf, newSimState, shiftTo, stepPhysics } from './sim/physics';
+import { advance, gearboxOf, newSimState, shiftTo, tick } from './sim/physics';
+import { isCord, starterOf } from './sim/starter';
+import { LBF } from './sim/turbofan';
 import { defaultTune } from './sim/drivetrain';
 import { isTurbo } from './sim/dyno';
 import { emitFrame } from './sim/bus';
 import { decodeBuild } from './sim/shareBuild';
 import { INSPECT_OFF } from './types/inspect';
-import { EngineAudio, engineVoice, type AudioSource, type ClipInfo } from './audio/engineAudio';
+import { STARTER_CODE, EngineAudio, engineVoice, type AudioSource, type ClipInfo } from './audio/engineAudio';
 import EngineViewport3D, { type CameraPreset } from './scene/EngineViewport3D';
 import CylinderCutaway2D from './components/CylinderCutaway2D';
 import FiringOrderPanel from './components/FiringOrderPanel';
@@ -24,12 +26,14 @@ import { startEngine, stopEngine } from './sim/cranking';
 import { coldSoak } from './sim/thermals';
 import TelemetryStrip from './components/TelemetryStrip';
 import { MotorCutaway2D, PhasePanel } from './components/MotorPanels';
+import { EcamPanel, JetCutaway2D, SHAFT, ThrustChart } from './components/JetPanels';
 import { PHASE_UVW } from './sim/motor';
 import { firePhase } from './sim/rotary';
 import RotaryCutaway2D from './components/RotaryCutaway2D';
 import ToolDrawer from './components/ToolDrawer';
 import InspectPanel, { keepInspect } from './components/InspectPanel';
 import ComparePanel from './components/ComparePanel';
+import ScaleBadge from './components/ScaleBadge';
 import CopyBuildLink from './components/CopyBuildLink';
 import AudioSourcePanel from './components/AudioSourcePanel';
 
@@ -87,13 +91,14 @@ export default function App() {
     const loop = (now: number) => {
       const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
       const L = live.current, s = sim.current;
-      const target = pedal.current ? 1 : L.throttle;
-      s.throttle += (target - s.throttle) * Math.min(1, dt * 10);
-      const steps = Math.ceil(dt / 0.004);
-      for (let i = 0; i < steps; i++) stepPhysics(s, L.engine, L.induction, L.cyls, dt / steps, L.tune);
+      s.pedal = pedal.current ? 1 : L.throttle;
+      tick(s, L.engine, L.induction, L.cyls, dt, L.tune);
+      // the physics runs in fixed steps; show the crank where it is by now, so it turns evenly at any refresh rate
+      const at = s.theta, ahead = s.paused || s.w || s.starter ? 0 : s.rpm * 6 * s.acc * s.timeScale;
+      s.theta = (at + ahead) % 720;
       emitFrame(s, dt);
       if (L.audioOn) {
-        const turbo = isTurbo(L.induction.kind), on = s.running ? 1 : 0;
+        const turbo = isTurbo(L.induction.kind), on = s.running ? 1 : 0, slow = s.paused ? 0 : s.timeScale;
         audio.set({
           targetRpm: s.paused || s.w < 0 ? 0 : s.rpm * s.timeScale, theta: s.theta, throttle: s.throttle * on, load: Math.max(s.throttle, 0.1) * on,
           boostBar: s.boostBar, turbo: turbo ? 1 : 0, turboSpeed: turbo ? Math.min(1.2, Math.max(0, s.boostBar) / Math.max(0.4, L.induction.boostBar)) : 0,
@@ -102,9 +107,11 @@ export default function App() {
           regen: s.torqueNm < -1 ? 1 : 0, torque: Math.abs(s.torqueNm) / L.engine.peakNm, vol: L.volume * Math.min(1, 0.4 + s.timeScale),
           bov: s.bovEvent, bovMode: L.tune.flutter ? 1 : 0, knock: s.knock, shiftCut: s.shiftT > 0 ? 1 : 0, shiftPop: s.shiftPop,
           crackleHeat: Math.min(1, Math.max(0, (s.headerC - 300) / 600)), lambda: s.lambda,
-          lope: lopeOf(L.engine, L.tune.cam), starter: s.starter ? 1 : 0, burn: s.burn, exAdv: s.exAdv, inAdv: s.inAdv, evLock: s.evLock,
+          lope: lopeOf(L.engine, L.tune.cam), starter: s.starter ? 1 : 0, burn: s.burn, stKind: STARTER_CODE[starterOf(L.engine, L.tune)], pinion: s.pinion, cord: s.cord, startEvt: s.startEvt,
+          ...(s.jet ? { n1: s.jet.n1 / 100 * slow, n2: s.jet.n2 / 100 * slow, n3: s.jet.n3 / 100 * slow, duct: s.jet.duct / 38, sav: s.jet.sav ? 1 : 0, lit: s.jet.lit } : null), exAdv: s.exAdv, inAdv: s.inAdv, evLock: s.evLock,
         });
       }
+      s.theta = at;
       teleT += dt;
       if (teleT > 0.08) { teleT = 0; setTele({ ...s }); }
       raf = requestAnimationFrame(loop);
@@ -181,9 +188,18 @@ export default function App() {
     setView(v => ({ ...v, valvetrain: true, stand: v.stand && !e.verticalShaft, mode: v.mode === 'open' ? 'open' : 'xray' }));
     setCamera(c => ({ preset: 'cam', nonce: c.nonce + 1 }));
   };
-  const nextRotor = e.rotary ? e.firingOrder[(e.firingOrder.indexOf(activeCyl + 1) + 1) % e.cylinders] - 1 : 0;
   const fmtRpm = (n: number) => n.toLocaleString('en-US');
-  const specs: [string, string][] = e.electric ? [
+  const nextRotor = e.rotary ? e.firingOrder[(e.firingOrder.indexOf(activeCyl + 1) + 1) % e.cylinders] - 1 : 0;
+  const specs: [string, string][] = e.jet ? [
+    ['Layout', e.configLabel],
+    ['Fan', `${(e.jet.fanMm / 1000).toFixed(2)} m (118 in), ${e.jet.blades} wide-chord blades`],
+    ['Core', `${e.jet.stages.ipc} IPC + ${e.jet.stages.hpc} HPC, ${e.jet.stages.hpt} HPT, ${e.jet.stages.ipt} IPT, ${e.jet.stages.lpt} LPT`],
+    ['Pressure ratio', `${e.jet.opr}:1`],
+    ['Bypass / airflow', `${e.jet.bpr}:1 · ${fmtRpm(e.jet.airKgS)} kg/s`],
+    ['Length / dry weight', `${fmtRpm(e.jet.lengthMm)} mm · ${fmtRpm(e.jet.dryKg)} kg`],
+    ['Shafts at 100 %', `${e.jet.n100.map(fmtRpm).join(' / ')} rpm`],
+    ['Take-off thrust', `${e.jet.thrustKn} kN (${fmtRpm(Math.round(e.jet.thrustKn * LBF / 100) * 100)} lbf)`],
+  ] : e.electric ? [
     ['Type', e.electric.type],
     ['Poles / slots', `${e.electric.poles} / ${e.electric.slots}`],
     ['Max speed', `${fmtRpm(e.electric.maxRpm)} rpm`],
@@ -237,9 +253,13 @@ export default function App() {
 
       <main>
         <div className="panel view3d">
-          <EngineViewport3D engine={e} cyls={cyls} induction={induction} view={view} activeCyl={activeCyl} camera={camera} inspect={inspect} onPickCylinder={pick} />
+          <EngineViewport3D engine={e} cyls={cyls} induction={induction} view={view} activeCyl={activeCyl} camera={camera} inspect={inspect} starter={starterOf(e, tune)} onPickCylinder={pick} />
           <div className="vp-top">
-            {e.electric ? (
+            {e.jet ? (
+              <div className="overlay-legend" aria-label="Shaft colours">
+                <span><i style={{ background: SHAFT.n1 }} />N1 fan + LPT</span><span><i style={{ background: SHAFT.n2 }} />N2 IPC + IPT</span><span><i style={{ background: SHAFT.n3 }} />N3 HPC + HPT</span>
+              </div>
+            ) : e.electric ? (
               <div className="overlay-legend" aria-label="Phase colours">
                 {['U', 'V', 'W'].map((n, k) => <span key={n}><i style={{ background: PHASE_UVW[k] }} />Phase {n}</span>)}
               </div>
@@ -254,28 +274,40 @@ export default function App() {
             <div className="vp-tools">
               <Seg label="Render mode" value={view.mode} onChange={m => setView({ ...view, mode: m })}
                 options={[['xray', 'X-ray'], ['open', 'Open'], ['solid', 'Solid'], ['wire', 'Wire']]} />
-              <Seg<CameraPreset | ''> label="Camera" value="" onChange={v => (v === 'cam' ? lockCamera() : v && setCamera(c => ({ preset: v, nonce: c.nonce + 1 })))}
-                options={[['iso', 'Iso'], ['front', 'Front'], ['side', 'Side'], ['top', 'Top'], ['cyl', e.electric ? 'Rotor' : e.rotary ? `Rotor ${activeCyl + 1}` : `Cyl ${activeCyl + 1}`],
-                  ...(e.cam ? [['cam', 'Cams'] as [CameraPreset, string]] : e.electric?.gears ? [['cam', 'Gearset'] as [CameraPreset, string]] : e.electric?.rotor === 'eesm' ? [['cam', 'Rings'] as [CameraPreset, string]] : [])]} />
+              <Seg<CameraPreset | ''> label="Camera" value="" onChange={v => (v === 'cam' && !e.jet ? lockCamera() : v && setCamera(c => ({ preset: v, nonce: c.nonce + 1 })))}
+                options={[['iso', 'Iso'], ['front', 'Front'], ['side', 'Side'], ['top', 'Top'], ['cyl', e.jet ? 'Core' : e.electric ? 'Rotor' : e.rotary ? `Rotor ${activeCyl + 1}` : `Cyl ${activeCyl + 1}`],
+                  ...(e.jet ? [['cam', 'Gearbox'] as [CameraPreset, string]] : e.cam ? [['cam', 'Cams'] as [CameraPreset, string]] : e.electric?.gears ? [['cam', 'Gearset'] as [CameraPreset, string]] : e.electric?.rotor === 'eesm' ? [['cam', 'Rings'] as [CameraPreset, string]] : []), ...(e.jet || e.electric ? [] : [['starter', 'Starter'] as [CameraPreset, string]])]} />
             </div>
           </div>
           <ToolDrawer label="Inspect" title="Inspect" {...drawer('inspect')}><InspectPanel engine={e} value={inspect} onChange={setInspect} /></ToolDrawer>
           {hintOpen && (
             <div className="hint" role="note">
-              <p>Hold <kbd className="kbd-desk">Space</kbd><span className="kbd-desk"> or </span>the pedal to {e.electric ? e.electric.rotor === 'eesm' ? 'accelerate. Let go to coast, hold B to regen.' : 'accelerate. Let go to regen-brake.' : e.rotary ? 'rev. Q / E shift gears.' : 'rev. Tap any cylinder to inspect it.'}</p>
+              <p>Hold <kbd className="kbd-desk">Space</kbd><span className="kbd-desk"> or </span>the pedal {e.jet ? 'for TOGA, or pick a lever detent. The fan takes about six seconds to spool up.' : <>to {e.electric ? e.electric.rotor === 'eesm' ? 'accelerate. Let go to coast, hold B to regen.' : 'accelerate. Let go to regen-brake.' : e.rotary ? 'rev. Q / E shift gears.' : 'rev. Tap any cylinder to inspect it.'}</>}</p>
               {!audioOn && <button className="btn on" onClick={toggleAudio}><IconSoundOn />Turn on sound</button>}
               <button className="btn icon-only ghost" onClick={() => setHintOpen(false)} aria-label="Dismiss"><IconClose /></button>
             </div>
           )}
           {e.eras && (
-            <div className="era"><span>Spec</span>
-              <Seg label="Era" value={e.eraLabel!} onChange={v => selectEngine(e.eras!.find(x => x.eraLabel === v)!, true)} options={[...e.eras].reverse().map(x => [x.eraLabel!, `${x.eraLabel} · ${x.peakHp} bhp`])} />
+            <div className="era"><span>{e.jet ? 'Variant' : 'Spec'}</span>
+              <Seg label="Era" value={e.eraLabel!} onChange={v => selectEngine(e.eras!.find(x => x.eraLabel === v)!, true)} options={(e.jet ? e.eras : [...e.eras].reverse()).map(x => [x.eraLabel!, x.jet ? `${x.eraLabel} · ${x.car.replace('Airbus ', '')}` : `${x.eraLabel} · ${x.peakHp} bhp`])} />
             </div>
           )}
           <div className="overlay-hint">Drag to orbit · right-drag to pan · scroll to zoom{e.verticalShaft ? ' · vertical crankshaft, as fitted to the mower' : ''}</div>
+          {e.id === 'b2104' && <ScaleBadge engine={e} />}
         </div>
-        <div className={`side ${showLab ? 'with-lab' : stress && !e.electric && !e.rotary ? 'with-stress' : ''}`}>
-          {e.electric ? (
+        <div className={`side ${showLab ? 'with-lab' : stress && !e.electric && !e.rotary && !e.jet ? 'with-stress' : ''}`}>
+          {e.jet ? (
+            <>
+              <div className="panel cut">
+                <div className="panel-h"><h2>Brayton cycle</h2><span>axial section, live pressure and temperature</span></div>
+                <JetCutaway2D engine={e} />
+              </div>
+              <div className="panel cut">
+                <div className="panel-h"><h2>Engine gauges</h2><span>green dot: where the lever sends N1</span></div>
+                <EcamPanel engine={e} />
+              </div>
+            </>
+          ) : e.electric ? (
             <>
               <div className="panel cut">
                 <div className="panel-h"><h2>Motor cross-section</h2><span>synced to the rotor</span></div>
@@ -317,26 +349,27 @@ export default function App() {
                     overlay={camOverlay} setOverlay={setCamOverlay} lockCamera={lockCamera} />
                 </div>
               ) : <div className="panel fo">
-                <div className="panel-h"><h2 title={e.firingOrder.join('–')}>Firing order <span className="num fo-seq">{e.firingOrder.join('–')}</span></h2><span>{e.firingIntervals ? `odd-fire, ${[...new Set(e.firingIntervals)].join('° / ')}° gaps` : `even fire, every ${(720 / e.cylinders).toFixed(0)}°`}</span>{labTabs && <div className="panel-tools">{labTabs}</div>}</div>
+                <div className="panel-h"><h2 title={e.firingOrder.join('–')}>Firing order <span className="num fo-seq">{e.firingOrder.join('–')}</span></h2><span>{e.firingIntervals ? `odd-fire, ${[...new Set(e.firingIntervals)].join('° / ')}° gaps` : `even fire, every ${((e.twoStroke ? 360 : 720) / e.cylinders).toFixed(0)}°`}</span>{labTabs && <div className="panel-tools">{labTabs}</div>}</div>
                 <FiringOrderPanel engine={e} cyls={cyls} activeCyl={activeCyl} onPick={pick} />
               </div>}
             </>
           )}
           {!showLab && <div className="panel dyno">
-            <div className="panel-h"><BrandLogo engine={e} size={18} /><h2>Dyno</h2><span>{rival ? `${e.name}, dashed line is ${rival.name}` : e.electric ? (e.electric.front ? 'both motors, against rear rotor speed' : 'motor shaft, before the 9:1 gear') : `${e.name}, dashed line is stock`}</span></div>
-            <DynoChart engine={e} induction={induction} cam={tune.cam} rival={rival} />
+            <div className="panel-h"><BrandLogo engine={e} size={18} /><h2>{e.jet ? 'Thrust' : 'Dyno'}</h2><span>{e.jet ? `${e.name} ${e.eraLabel}, dashed line is the other rating` : rival ? `${e.name}, dashed line is ${rival.name}` : e.electric ? (e.electric.front ? 'both motors, against rear rotor speed' : 'motor shaft, before the 9:1 gear') : `${e.name}, dashed line is stock`}</span></div>
+            {e.jet ? <ThrustChart engine={e} /> : <DynoChart engine={e} induction={induction} cam={tune.cam} rival={rival?.jet ? null : rival} />}
           </div>}
         </div>
       </main>
 
-      <TelemetryStrip engine={e} s={tele} tune={tune} />
+      <TelemetryStrip engine={e} s={tele} tune={tune} induction={induction} />
       <ControlDock
         engine={e}
         throttle={throttle} setThrottle={setThrottle} setPedal={setPedal} pedalDown={pedalDown}
         timeScale={tele.timeScale} setTimeScale={v => { sim.current.timeScale = v; }}
         paused={tele.paused} setPaused={v => { sim.current.paused = v; }}
         step={deg => { sim.current.paused = true; advance(sim.current, cyls, deg + 720); }}
-        running={tele.running} cranking={tele.starter || tele.restart} setRunning={v => (v ? startEngine(sim.current, e) : stopEngine(sim.current))}
+        running={tele.running} cranking={tele.starter || tele.restart} setRunning={v => (v ? startEngine(sim.current, e, live.current.tune) : stopEngine(sim.current))}
+        yank={isCord(starterOf(e, tune)) ? () => startEngine(sim.current, e, live.current.tune, true) : undefined}
         cold={tele.coolantC < 60 && !tele.warming}
         coldStart={() => { const s = sim.current; coldSoak(s); stopEngine(s); s.restart = true; }}
         soak={cold => { if (cold) coldSoak(sim.current); else sim.current.warming = true; }}

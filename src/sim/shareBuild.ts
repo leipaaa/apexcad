@@ -1,6 +1,7 @@
-import type { BoxId, EnginePreset, FuelId, Gearbox, InductionConfig, InductionKind, Tune } from '../types/engine.ts';
+import type { BoxId, EnginePreset, Gearbox, InductionConfig, InductionKind, Tune } from '../types/engine.ts';
 import { ENGINES } from '../data/engines.ts';
 import { BOX_LABEL, defaultTune, gearboxOf } from './drivetrain.ts';
+import { fuelsFor } from './fuelEcu.ts';
 import { STOCK_LAB } from './valvetrain.ts';
 
 /** Everything a build link carries. Test mode, launch rpm and view settings are not part of a build. */
@@ -13,7 +14,6 @@ export const pack = (fields: string) => PREFIX + fields.replace(/[~.,-]/g, c => 
 
 // Record, so a new kind in the types is a type error here until it is listed
 const KINDS = Object.keys({ NA: 1, turbo: 1, 'twin-turbo': 1, 'quad-turbo': 1, 'roots-sc': 1, 'twin-screw-sc': 1, 'centrifugal-sc': 1 } satisfies Record<InductionKind, 1>) as InductionKind[];
-const PETROL: FuelId[] = ['regular', 'premium', 'e85', 'race'];
 const BOXES = (Object.keys(BOX_LABEL) as BoxId[]).filter(b => b !== 'ev');
 /** Boxes a custom one can start from, stored by position, so new ones go at the end: they supply the car (mass, tyre, drag), which the ratio editor cannot change. */
 const BASES: BoxId[] = ['factory', 'hothatch', 'gt', 'superbike', 'diesel'];
@@ -62,9 +62,9 @@ export function decodeBuild(hash: string): Build | null {
     if (f.length !== (box === 'custom' ? 13 : 11)) return null;
     const preset = ENGINES.find(e => e.id === f[1]) ?? bad();
     const engine = /^\d$/.test(f[2]) ? erasOf(preset)[+f[2]] ?? bad() : bad();
-    const kind = oneOf(f[3], engine.electric ? ['NA'] : KINDS), boost = num(f[4], R.boost);
+    const kind = oneOf(f[3], engine.electric || engine.jet ? ['NA'] : KINDS), boost = num(f[4], R.boost);
     const tune = defaultTune(engine);
-    tune.fuel = oneOf(f[5], engine.diesel ? ['diesel'] : PETROL);
+    tune.fuel = oneOf(f[5], fuelsFor(engine));
     tune.lambda = num(f[6], R.lambda);
     tune.timing = int(f[7], R.timing);
     const c = f[8].split(',');

@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import type { EnginePreset, SimState, Tune } from '../types/engine';
+import type { EnginePreset, InductionConfig, SimState, Tune } from '../types/engine';
 import { onFrame } from '../sim/bus';
 import { gearboxOf } from '../sim/physics';
 import { FUELS, fuelSystemOf } from '../sim/fuelEcu';
 import { apexSpeed } from '../sim/rotary';
+import { plenumTau } from '../sim/physics';
+import { crankInertia } from '../sim/cranking';
+import { isCord, starterOf } from '../sim/starter';
+import { LBF, detentOf } from '../sim/turbofan';
 import { oilFeed, warnRpm } from '../sim/thermals';
 
 /** Label, value, unit, and what a click on the unit does. */
 type Cell = [string, string, string, (() => void)?];
 
-interface Props { engine: EnginePreset; s: SimState; tune: Tune }
+interface Props { engine: EnginePreset; s: SimState; tune: Tune; induction: InductionConfig }
 
 const LEDS = 15;
 /** Tach arc: 44 segments over 240°, scaled to 8 % past the redline. */
@@ -18,13 +22,14 @@ const spot = (f: number, r: number) => { const a = ((150 + f * SPAN) * Math.PI) 
 const segPath = (i: number) => `M${spot((i + 0.12) / SEGS, 40)}A40 40 0 0 1 ${spot((i + 0.88) / SEGS, 40)}`;
 const tachTop = (e: EnginePreset) => e.electric?.maxRpm ?? e.redline;
 /** What the variable tach allows right now. A two-stroke carries its oil in the fuel, so its cylinder temperature counts. */
-const allowed = (e: EnginePreset, s: SimState) => (e.electric ? tachTop(e) : warnRpm(e, oilFeed(e) === 'premix' ? s.coolantC : s.oilC));
+const allowed = (e: EnginePreset, s: SimState) => (e.electric || e.jet ? tachTop(e) : warnRpm(e, oilFeed(e) === 'premix' ? s.coolantC : s.oilC));
 
 /**
  * Instrument cluster. The tach (numeral + shift lights) updates straight from the sim frame for smooth motion;
  * the secondary readouts take the throttled React state.
  */
-export default function TelemetryStrip({ engine: e, s, tune }: Props) {
+export default function TelemetryStrip({ engine: e, s, tune, induction }: Props) {
+  const [diag, setDiag] = useState(false);
   const [mph, setMph] = useState(false);
   const [us, setUs] = useState(false);            // psi and inHg instead of bar
   const rpmEl = useRef<HTMLSpanElement>(null);
@@ -53,7 +58,7 @@ export default function TelemetryStrip({ engine: e, s, tune }: Props) {
     }
   }), []);
 
-  const stoich = FUELS[e.diesel ? 'diesel' : tune.fuel].stoich;
+  const stoich = FUELS[tune.fuel].stoich;
   const cut = !s.running || s.lambda > 2.5;
   const gb = gearboxOf(e, tune);
   const spd = (ms: number) => (ms * (mph ? 2.23694 : 3.6)).toFixed(0);
@@ -64,7 +69,14 @@ export default function TelemetryStrip({ engine: e, s, tune }: Props) {
   // vacuum reads in inHg and boost in psi on a US gauge
   const map: Cell = us ? (s.mapBar < 0 ? ['MAP vacuum', signed(s.mapBar * 29.53, 1), 'inHg', flip] : ['MAP boost', signed(s.mapBar * 14.504, 1), 'psi', flip])
     : [s.mapBar < -0.02 ? 'MAP vacuum' : s.mapBar > 0.02 ? 'MAP boost' : 'MAP', signed(s.mapBar, 2), 'bar', flip];
-  const cells: Cell[] = ev ? [
+  const q = s.jet, small = e.peakHp < 10 && !q ? 2 : 0;
+  const cells: Cell[] = q ? [
+    ['Thrust', q.thrustKn.toFixed(0), 'kN'], ['Thrust', Math.round(q.thrustKn * LBF).toLocaleString('en-US'), 'lbf'],
+    ['N1 fan', q.n1.toFixed(1), '%'], ['N2 IP', q.n2.toFixed(1), '%'], ['N3 HP', q.n3.toFixed(1), '%'],
+    ['TGT', q.tgt.toFixed(0), '°C'], ['Fuel flow', q.ff.toFixed(2), 'kg/s'], ['Start air', q.duct.toFixed(0), 'psi'],
+    ['Bypass air', (e.jet!.airKgS * (q.n1 / e.jet!.toga[0]) * e.jet!.bpr / (1 + e.jet!.bpr)).toFixed(0), 'kg/s'], ['Core air', (e.jet!.airKgS * (q.n1 / e.jet!.toga[0]) / (1 + e.jet!.bpr)).toFixed(0), 'kg/s'],
+    ['Oil temp', s.oilC.toFixed(0), '°C'], ['Oil pressure', us ? (s.oilBar * 14.504).toFixed(0) : s.oilBar.toFixed(1), us ? 'psi' : 'bar', flip],
+  ] : ev ? [
     ['Power', s.powerHp.toFixed(0), 'hp'],
     ['Torque', s.torqueNm.toFixed(0), 'Nm'],
     ['Road speed', spd(s.speedMs), mph ? 'mph' : 'km/h'],
@@ -75,11 +87,11 @@ export default function TelemetryStrip({ engine: e, s, tune }: Props) {
     ['Stator', s.coolantC.toFixed(0), '°C'],
     ['Inverter', s.egtC.toFixed(0), '°C'],
   ] : [
-    ['Power', s.powerHp.toFixed(0), 'hp'],
-    ['Torque', s.torqueNm.toFixed(0), 'Nm'],
+    ['Power', s.powerHp.toFixed(small), 'hp'],
+    ['Torque', s.torqueNm.toFixed(small), 'Nm'],
     map,
     ['Lambda λ', cut ? (s.running ? 'cut' : '—') : s.lambda.toFixed(2), cut ? '' : `AFR ${(s.lambda * stoich).toFixed(1)}`],
-    [e.diesel ? 'Injection' : 'Spark', s.sparkBtdc.toFixed(0), '°BTDC'],
+    [e.diesel ? 'Injection' : e.glow ? 'Glow light-off' : 'Spark', s.sparkBtdc.toFixed(0), '°BTDC'],
     ['Fuel flow', s.fuelLh.toFixed(1), 'L/h'],
     ['Inj. duty', fuelSystemOf(e) === 'carb' ? 'carb' : s.duty.toFixed(0), fuelSystemOf(e) === 'carb' ? '' : '%'],
     ['Knock margin', e.diesel ? '—' : (s.knockMargin * 100).toFixed(0), e.diesel ? '' : '%'],
@@ -89,6 +101,18 @@ export default function TelemetryStrip({ engine: e, s, tune }: Props) {
     ['EGT', s.egtC.toFixed(0), '°C'],
     ['Charge air', s.chargeC.toFixed(0), '°C'],
     e.rotary ? ['Apex speed', apexSpeed(e.rotary, s.rpm).toFixed(1), 'm/s'] : ['Piston speed', pistonSpeed.toFixed(1), 'm/s'],
+  ];
+
+  const abs = s.mapBar + 1.013, timing = s.revT >= 0 ? s.revT : s.freeRev;
+  const checks: Cell[] = [
+    [q ? 'Spool time idle–TOGA' : `Free-rev ${Math.round(e.idle / 100) / 10}k–${Math.round(e.redline / 100) / 10}k`, ev ? 'n/a' : timing ? timing.toFixed(2) : '—', ev ? '' : timing ? 's' : 'floor it from idle in Free rev'],
+    ['Angular accel', ev ? '—' : Math.round(s.alpha).toLocaleString('en-US'), 'rad/s²'],
+    ...(q || ev ? [] : [
+      ['MAP absolute', `${abs.toFixed(2)} / ${(s.mapBar * 29.53).toFixed(1)}`, 'bar / inHg gauge'],
+      ['Cylinder charge', (s.air * 100).toFixed(0), '%'],
+      ['Plenum lag', (plenumTau(e, induction) * 1000).toFixed(0), 'ms'],
+      ['Rotating inertia', crankInertia(e, tune.flywheel).toPrecision(2), 'kg·m²'],
+    ] as Cell[]),
   ];
 
   return (
@@ -116,7 +140,16 @@ export default function TelemetryStrip({ engine: e, s, tune }: Props) {
         </div>
         <div className="flags" aria-live="polite">
           {s.limiter && <span className="flag red">Limiter</span>}
-          {s.starter && <span className="flag amber">Starter</span>}
+          {q ? <>
+            {q.sav && <span className="flag info">Start valve open</span>}
+            {q.ign && <span className="flag amber">Ignition</span>}
+            {q.phase === 'run' && q.avail && s.runT < 12 && <span className="flag green">AVAIL</span>}
+            {q.phase === 'run' && <span className="flag">{detentOf(s.pedal)[1]}</span>}
+          </> : s.starter && <span className="flag amber">{isCord(starterOf(e, tune)) ? (s.yanks ? 'Second pull' : 'Pull') : starterOf(e, tune) === 'bump-box' ? 'Starter box, glow clip on' : 'Starter'}</span>}
+          {!s.running && !s.starter && s.yanks > 0 && <span className="flag amber">Coughed: pull again</span>}
+          {ev && s.running && <span className="flag green">Ready</span>}
+          {ev && Math.abs(s.rpm) < 1 && <span className="flag">No starter motor (solid-state inverter ready)</span>}
+          {s.overrun && <span className="flag info">Fuel cut</span>}
           {s.warming && <span className="flag info">Warming up</span>}
           {s.running && !ev && !s.limiter && s.rpm > allowed(e, s) && allowed(e, s) < e.redline * 0.99 && <span className="flag red">Cold oil, stay under {(Math.floor(allowed(e, s) / 100) * 100).toLocaleString('en-US')}</span>}
           {e.cam && Math.min(s.clearIn, s.clearEx) < 1 && <span aria-live="off" className={`flag ${Math.min(s.clearIn, s.clearEx) <= 0 ? 'red' : 'amber'}`}>{Math.min(s.clearIn, s.clearEx) <= 0 ? 'PISTON-VALVE INTERFERENCE' : `Piston-valve gap ${Math.min(s.clearIn, s.clearEx).toFixed(1)} mm`}</span>}
@@ -135,9 +168,15 @@ export default function TelemetryStrip({ engine: e, s, tune }: Props) {
       </div>
       <dl className="readouts" style={{ '--cols': Math.ceil(cells.length / 2) } as CSSProperties}>
         {cells.map(([k, v, u, flipUnit]) => (
-          <div key={k.startsWith('MAP') ? 'MAP' : k}><dt>{k}</dt><dd><span className="num">{v}</span>{flipUnit ? <button className="unit-flip" onClick={flipUnit} title="Switch bar / psi and inHg">{u}</button> : <small>{u}</small>}</dd></div>
+          <div key={k.startsWith('MAP') ? 'MAP' : k + (q ? u : '')}><dt>{k}</dt><dd><span className="num">{v}</span>{flipUnit ? <button className="unit-flip" onClick={flipUnit} title="Switch bar / psi and inHg">{u}</button> : <small>{u}</small>}</dd></div>
         ))}
       </dl>
+      <div className="diag">
+        <button className="btn ghost" aria-expanded={diag} onClick={() => setDiag(!diag)}>{diag ? 'Hide' : 'Show'} rev diagnostics</button>
+        {diag && <dl className="readouts" style={{ '--cols': checks.length } as CSSProperties}>
+          {checks.map(([k, v, u]) => <div key={k}><dt>{k}</dt><dd><span className="num">{v}</span><small>{u}</small></dd></div>)}
+        </dl>}
+      </div>
     </div>
   );
 }

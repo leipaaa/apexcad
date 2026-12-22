@@ -19,13 +19,13 @@ interface Mark {
   draw(g: CanvasRenderingContext2D, ink: Ink, W: number, H: number): void;
 }
 
-const SANS = '"Helvetica Neue", Arial, sans-serif', SCRIPT = '"Snell Roundhand", "Brush Script MT", "Segoe Script", cursive';
+export const SANS = '"Helvetica Neue", Arial, sans-serif', SCRIPT = '"Snell Roundhand", "Brush Script MT", "Segoe Script", cursive';
 /** Text fitted into a box: centred, squeezed or widened to `w`. */
-const text = (g: CanvasRenderingContext2D, s: string, x: number, y: number, w: number, h: number, font: string, fill: string) => {
+export const text = (g: CanvasRenderingContext2D, s: string, x: number, y: number, w: number, h: number, font: string, fill: string) => {
   g.save(); g.font = font.replace('$', `${h}px`); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = fill;
   g.translate(x, y); g.scale(w / Math.max(1, g.measureText(s).width), 1); g.fillText(s, 0, 0); g.restore();
 };
-const plate = (g: CanvasRenderingContext2D, W: number, H: number, fill: string, edge?: string, r = 0.18) => {
+export const plate = (g: CanvasRenderingContext2D, W: number, H: number, fill: string, edge?: string, r = 0.18) => {
   const m = H * 0.05; g.beginPath(); g.roundRect(m, m, W - 2 * m, H - 2 * m, H * r); g.fillStyle = fill; g.fill();
   if (edge) { g.lineWidth = H * 0.05; g.strokeStyle = edge; g.stroke(); }
 };
@@ -67,16 +67,18 @@ const MARKS: Record<string, Mark[]> = {
   f136: [{ on: 'plenum', w: 3, h: 0.44, metal: true, draw: (g, k, W, H) => { bars(g, W, [H * 0.04, H * 0.88], H * 0.08, k(SILVER, 0.8)); text(g, 'Ferrari', W / 2, H * 0.52, W * 0.62, H * 0.62, `italic 700 $ Georgia, serif`, k(SILVER, 1)); } }],
   f140ga: [{ on: 'plenum', w: 3.2, h: 0.22, metal: true, draw: (g, k, W, H) => text(g, 'Ferrari', W / 2, H * 0.52, W * 0.42, H * 0.98, `italic 700 $ Georgia, serif`, k(SILVER, 1)) }],
   huracan: [{ on: 'plenum', w: 3.4, h: 0.44, metal: true, draw: (g, k, W, H) => { bars(g, W, [H * 0.04, H * 0.88], H * 0.06, k(SILVER, 0.7)); text(g, 'Lamborghini', W / 2, H * 0.5, W * 0.66, H * 0.7, `italic 700 $ ${SCRIPT}`, k(SILVER, 1)); } }],
-  w16: ([[-1, 'W16'], [1, '1600']] as const).map(([sd, s]): Mark => ({ on: 'plenum', sd, z: -0.34, w: 0.9, h: 0.6, metal: true, draw: (g, k, W, H) => {
-    plate(g, W, H, k('#1b1f26', 0.2), k('#8d949c', 1), 0.12); text(g, s, W / 2, H * 0.3, W * 0.42, H * 0.3, `600 $ ${SANS}`, k('#58b7ff', 0.9)); g.save(); g.translate(W * 0.42, H * 0.67); g.scale(-1, 1); text(g, 'E', 0, 0, W * 0.15, H * 0.42, `700 $ ${SANS}`, k('#58b7ff', 0.9)); g.restore(); text(g, 'B', W * 0.57, H * 0.67, W * 0.15, H * 0.42, `700 $ ${SANS}`, k('#58b7ff', 0.9));
-  } })),
+  w16: [...([[-1, 'W16'], [1, '1500']] as const).map(([sd, s]): Mark => ({ on: 'plenum', sd, w: 0.66, h: 0.6, metal: true, draw: (g, k, W, H) => {
+    // trapezoid plaque on the sloped nose of each cooler lid, as on the engine shown in Berlin
+    g.fillStyle = k('#3d4147', 0.15); g.beginPath(); g.moveTo(W * 0.02, H * 0.97); g.lineTo(W * 0.98, H * 0.97); g.lineTo(W * 0.88, H * 0.03); g.lineTo(W * 0.12, H * 0.03); g.closePath(); g.fill(); g.lineWidth = H * 0.035; g.strokeStyle = k(SILVER, 0.7); g.stroke();
+    text(g, s, W / 2, H * 0.3, W * 0.5, H * 0.3, `600 $ ${SANS}`, k('#f4f6f8', 1)); g.save(); g.translate(W * 0.42, H * 0.69); g.scale(-1, 1); text(g, 'E', 0, 0, W * 0.15, H * 0.4, `700 $ ${SANS}`, k('#f4f6f8', 1)); g.restore(); text(g, 'B', W * 0.57, H * 0.69, W * 0.15, H * 0.4, `700 $ ${SANS}`, k('#f4f6f8', 1));
+  } })), { on: 'plenum', sd: 0, w: 2.2, h: 0.17, metal: true, draw: (g, k, W, H) => text(g, 'BUGATTI', W / 2, H * 0.54, W * 0.92, H * 0.85, `800 $ ${SANS}`, k('#2a2c2e', 1)) }],
   s58: [{ on: 'hump', cam: 'ex', w: 2.6, h: 0.32, top: 'in', metal: true, draw: (g, k, W, H) => { bmwM(g, k, W * 0.02, H / 2, H * 0.66, SILVER); text(g, 'BMW M Power', W * 0.62, H * 0.54, W * 0.6, H * 0.6, `800 $ ${SANS}`, k(SILVER, 1)); } }],
   s85: [{ on: 'plenum', sd: -1, z: -0.3, w: 0.85, h: 0.34, metal: true, draw: (g, k, W, H) => bmwM(g, k, W * 0.08, H / 2, H * 0.78, SILVER) }, { on: 'plenum', sd: 1, z: -0.3, w: 0.8, h: 0.34, metal: true, draw: (g, k, W, H) => text(g, 'V10', W / 2, H * 0.54, W * 0.86, H * 0.95, `italic 900 $ ${SANS}`, k(SILVER, 1)) }],
   dfv: ([-0.24, 0.24] as const).map((z): Mark => ({ on: 'hump', cam: 'ex', z, w: 1.6, h: 0.36, metal: true, draw: (g, k, W, H) => text(g, 'FORD', W / 2, H * 0.54, W * 0.94, H * 0.9, `800 $ ${SANS}`, k(SILVER, 1)) })),
 };
 
 /** One face of lettering: colour, relief and gloss drawn offscreen, so it catches the light like a cast or stuck-on badge. */
-function face(m: Mark, ext: ExtMat, texs: THREE.Texture[]) {
+export function face(m: Pick<Mark, 'w' | 'h' | 'metal' | 'draw'>, ext: ExtMat, texs: THREE.Texture[]) {
   const W = 1024, H = Math.max(64, Math.round((W * m.h) / m.w / 4) * 4), canvas = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
   const col = canvas(), rel = canvas(), a = col.getContext('2d')!, b = rel.getContext('2d', { willReadFrequently: true })!;
   const grey = (h: number) => { const v = Math.round(255 * h); return `rgb(${v},${v},${v})`; };
@@ -92,19 +94,21 @@ function face(m: Mark, ext: ExtMat, texs: THREE.Texture[]) {
   return mat;
 }
 
+/** One badge on a flat spot. `n` = out of the surface, `up` = top of the letters. Piston engines are mirrored in z, so the reading direction is n × up there and up × n in a frame that is not. */
+export function stick(parent: THREE.Object3D, c: V3, n: V3, up: V3, w: number, h: number, mat: THREE.Material, mirrored = true) {
+  const R = n.clone().cross(up).normalize().multiplyScalar((mirrored ? w : -w) / 2), U = up.clone().normalize().multiplyScalar(h / 2), o = c.clone().addScaledVector(n, 0.012 * h), p: number[] = [], g = new THREE.BufferGeometry();
+  for (const [x, y] of [[-1, -1], [-1, 1], [1, 1], [1, -1]]) o.clone().addScaledVector(R, x).addScaledVector(U, y).toArray(p, p.length);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => n.toArray()), 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 1, 1, 0], 2)); g.setIndex(mirrored ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]);
+  const mesh = new THREE.Mesh(g, mat); mesh.name = 'decal'; mesh.renderOrder = 1; parent.add(mesh); return mesh;
+}
+
 /** Hang every confirmed badge on the part that wears it, so it moves, fades and explodes with it. Returns their textures. */
 export function buildDecals(d: Dims, ext: ExtMat, sites: Sites, at: { covers: THREE.Group[]; timing: THREE.Object3D[]; timer?: THREE.Object3D; block: THREE.Object3D }): THREE.Texture[] {
   const { e, B, deck, headH, headX, coverH, camX, sideGroups } = d, texs: THREE.Texture[] = [], Y = new THREE.Vector3(0, 1, 0), V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  /** `n` = out of the surface, `up` = top of the letters. The engine is mirrored in z, so the reading direction is n × up here and up × n on screen. */
-  const put = (parent: THREE.Object3D, c: V3, n: V3, up: V3, m: Mark, mat: THREE.Material) => {
-    const R = n.clone().cross(up).normalize().multiplyScalar((m.w * B) / 2), U = up.clone().normalize().multiplyScalar((m.h * B) / 2), o = c.clone().addScaledVector(n, 0.004 * B), p: number[] = [], g = new THREE.BufferGeometry();
-    for (const [x, y] of [[-1, -1], [-1, 1], [1, 1], [1, -1]]) o.clone().addScaledVector(R, x).addScaledVector(U, y).toArray(p, p.length);
-    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 2, 3].flatMap(() => n.toArray()), 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 1, 1, 0], 2)); g.setIndex([0, 1, 2, 0, 2, 3]);
-    const mesh = new THREE.Mesh(g, mat); mesh.name = 'decal'; mesh.renderOrder = 1; parent.add(mesh);
-  };
+  const put = (parent: THREE.Object3D, c: V3, n: V3, up: V3, m: Mark, mat: THREE.Material) => stick(parent, c, n, up, m.w * B, m.h * B, mat);
   for (const m of MARKS[e.id] ?? []) {
     const mat = face(m, ext, texs);
-    if (m.on === 'plenum') for (const p of sites.plenums) { if (m.sd && m.sd !== p.sd) continue; put(p.group, p.c.clone().add(V(0, 0, (m.z ?? 0) * p.len)), p.n, p.up.clone().multiplyScalar(m.top === 'ex' ? -1 : 1), m, mat); }
+    if (m.on === 'plenum') for (const p of sites.plenums) { if (m.sd !== undefined && m.sd !== p.sd) continue; put(p.group, p.c.clone().add(V(0, 0, (m.z ?? 0) * p.len)), p.n, p.up.clone().multiplyScalar(m.top === 'ex' ? -1 : 1), m, mat); }
     else if (m.on === 'timer') { if (at.timer) put(at.block, at.timer.position.clone().add(V(0, 0, -0.07 * B)), V(0, 0, -1), Y, m, mat); }
     else sideGroups.forEach((g, i) => {
       const es = g.sd, dohc = e.valvetrain === 'DOHC', base = deck + headH - 0.02 * B, zc = (g.z0 + g.z1) / 2;

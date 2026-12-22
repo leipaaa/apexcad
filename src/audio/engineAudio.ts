@@ -8,7 +8,7 @@
  */
 // The worklet ships as its own file in public/: sandboxed hosts may refuse blob: worklet modules.
 
-import type { CamLab, CylinderGeom, EnginePreset, SoundProfile } from '../types/engine.ts';
+import type { CamLab, CylinderGeom, EnginePreset, SoundProfile, StarterKind } from '../types/engine.ts';
 import { STOCK_LAB, camSet, curtain, liftAt, stockSet, type Lobe, type Side } from '../sim/valvetrain.ts';
 import { pinDistance } from '../sim/kinematics.ts';
 import { firePhase } from '../sim/rotary.ts';
@@ -30,6 +30,8 @@ export type EngineVoice = Omit<SoundProfile, 'headerMs' | 'lump' | 'sharp' | 'le
   exAdv?: number; inAdv?: number;
   cylCc?: number; redline?: number; idle?: number; dual?: number; diesel?: number; twoStroke?: number; pipeRpm?: number; pingHz?: number;
   polePairs?: number; slots?: number; finalRatio?: number; lowRatio?: number; maxRpm?: number; soundModes?: number;
+  /** Turbofan: fan blades, and turns per second of each shaft at 100 %. */
+  jet?: number; blades?: number; n1Hz?: number; n2Hz?: number; n3Hz?: number;
 };
 
 const table = (f: (deg: number) => number) => Float32Array.from({ length: 721 }, (_, i) => f(i));
@@ -77,6 +79,7 @@ export function engineVoice(e: EnginePreset, cyls: CylinderGeom[], cam: CamLab =
     return { ...sound, id, trim: voice.trim, electric: 1, n: 0, firing: [], sides: [], gains: [], delays: [], long: [], twoBanks: 0, polePairs: m.poles / 2, slots: m.slots,
       finalRatio: m.gearRatio, lowRatio: m.gears ? m.gears[0] / m.gearRatio : 1, maxRpm: m.maxRpm, soundModes: m.soundModes ? 1 : 0 };
   }
+  if (e.jet) return { ...sound, id, trim: voice.trim, stClunk: 95, electric: 0, jet: 1, n: 0, firing: [], sides: [], gains: [], delays: [], long: [], twoBanks: 0, blades: e.jet.blades, n1Hz: e.jet.n100[0] / 60, n2Hz: e.jet.n100[1] / 60, n3Hz: e.jet.n100[2] / 60 };
   // one entry per firing in 720°: a rotor and a two-stroke cylinder fire every revolution, so they appear twice
   const one = e.rotary ? Array.from({ length: e.cylinders }, (_, k) => ({ index: k, bankDeg: 0, firingDeg: firePhase(e.rotary!, k) })) : cyls;
   const ordered = [...one, ...(e.rotary || e.twoStroke ? one.map(c => ({ ...c, firingDeg: c.firingDeg + 360 })) : [])].sort((a, b) => a.firingDeg - b.firingDeg);
@@ -109,8 +112,13 @@ export interface AudioParams {
   burn?: number;                              // strength of this cycle against nominal (SimState.burn)
   exAdv?: number; inAdv?: number;             // live cam advance incl. phasers, crank degrees (SimState.exAdv / inAdv)
   evMode?: 0 | 1 | 2;                         // Comfort / Sport / Eco Pro (Tune.evSound); only cars with the switch react
+  stKind?: number; pinion?: number; cord?: number; startEvt?: number;   // STARTER_CODE, pinion or wheel travel, cord travel, start counter
+  n1?: number; n2?: number; n3?: number; duct?: number; sav?: number; lit?: number;   // turbofan: shafts and duct pressure 0..1, start valve, flame
   evLock?: number;                            // 2-speed axle: 0 = 1st, 1 = 2nd (SimState.evLock)
 }
+
+/** Starter kinds as the worklet numbers them. */
+export const STARTER_CODE: Record<StarterKind, number> = { 'electric-bendix': 1, 'recoil-pull': 2, 'pull-start': 2, 'bump-box': 3, 'air-turbine': 4, none: 5 };
 
 /** 260 ms dyno-bay impulse response: a few early wall reflections, then a noisy tail whose top dies first, like painted concrete. */
 function bayIR(ctx: AudioContext) {

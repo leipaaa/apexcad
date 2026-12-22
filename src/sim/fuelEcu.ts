@@ -12,12 +12,18 @@ export const FUELS: Record<FuelId, { label: string; stoich: number; knock: numbe
   e85: { label: 'E85 flex fuel', stoich: 9.8, knock: -0.45, power: 1.03, density: 781, egt: -60 },
   race: { label: 'Race fuel', stoich: 14.7, knock: -0.3, power: 1.02, density: 720, egt: 0 },
   diesel: { label: 'Ultra-low sulfur diesel', stoich: 14.5, knock: 0, power: 1, density: 832, egt: 0 },
+  // nitromethane brings its own oxygen, so more of it goes in and more comes out; the rest is methanol and 10–12 % oil
+  nitro20: { label: '20 % nitromethane', stoich: 5.4, knock: -0.12, power: 0.965, density: 865, egt: -20 },
+  nitro25: { label: '25 % nitromethane', stoich: 5.1, knock: 0, power: 1, density: 882, egt: 0 },
+  nitro30: { label: '30 % nitromethane', stoich: 4.8, knock: 0.18, power: 1.035, density: 899, egt: 20 },
 };
+/** The fuels an engine can burn, its own first choice on the default tune. */
+export const fuelsFor = (e: EnginePreset): FuelId[] => e.diesel ? ['diesel'] : e.glow ? ['nitro20', 'nitro25', 'nitro30'] : ['regular', 'premium', 'e85', 'race'];
 
 export const fuelSystemOf = (e: EnginePreset): FuelSystem => e.fuelSystem ?? 'port';
 
 export const defaultEcu = (e: EnginePreset): Pick<Tune, 'fuel' | 'lambda' | 'timing'> =>
-  ({ fuel: e.diesel ? 'diesel' : 'premium', lambda: e.diesel ? 1 : isTurbo(e.stockInduction) ? 0.8 : 0.88, timing: 0 });
+  ({ fuel: e.diesel ? 'diesel' : e.glow ? 'nitro25' : 'premium', lambda: e.diesel ? 1 : isTurbo(e.stockInduction) ? 0.8 : 0.88, timing: 0 });
 
 /** Air mass flow, g/s. Two-strokes and rotaries fill their whole displacement every shaft turn. */
 function airGs(e: EnginePreset, rpm: number, boost: number, thr: number) {
@@ -30,10 +36,10 @@ function airGs(e: EnginePreset, rpm: number, boost: number, thr: number) {
  * factor (mixture × timing × fuel × knock) and the EGT offset the mixture and timing cause.
  */
 export function ecuStep(s: SimState, e: EnginePreset, t: Pick<Tune, 'fuel' | 'lambda' | 'timing'>, thr: number, stockBoost: number) {
-  const fuel = FUELS[e.diesel ? 'diesel' : t.fuel === 'diesel' ? 'premium' : t.fuel];
+  const fuel = FUELS[fuelsFor(e).includes(t.fuel) ? t.fuel : defaultEcu(e).fuel];
   const load = thr * Math.min(1, s.rpm / Math.max(1, e.idle * 1.2));
   const turbo = isTurbo(e.stockInduction) || s.boostBar > 0.1;
-  const overrun = s.throttle < 0.04 && thr < 0.02 && s.rpm > e.idle * 1.5;   // deceleration fuel cut; not while a cold engine holds a fast idle
+  const overrun = s.overrun;
   const wot = Math.min(1, Math.max(0, (thr - 0.6) / 0.3));
   let mult = 1, egt = 0;
   if (e.diesel) {
@@ -62,7 +68,7 @@ export function ecuStep(s: SimState, e: EnginePreset, t: Pick<Tune, 'fuel' | 'la
   const lamF = Math.min(1.6, s.lambda);
   s.fuelGs = overrun || !s.running ? 0 : airGs(e, s.rpm, s.boostBar, thr) / (lamF * stoich);
   s.fuelLh = (s.fuelGs * 3600) / fuel.density;
-  const stockLam = defaultEcu(e).lambda, stockStoich = e.diesel ? 14.5 : 14.7;
+  const stockLam = defaultEcu(e).lambda, stockStoich = FUELS[defaultEcu(e).fuel].stoich;
   const peakFuel = airGs(e, e.peakHpRpm, stockBoost, 1) / ((e.diesel ? 1.25 : stockLam) * stockStoich);
   s.duty = fuelSystemOf(e) === 'carb' ? 0 : Math.min(130, (100 * 0.8 * s.fuelGs) / Math.max(1e-6, peakFuel));
   return { mult, egt };

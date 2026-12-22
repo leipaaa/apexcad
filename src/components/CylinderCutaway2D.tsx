@@ -177,7 +177,12 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt
   // spark plug + arc (diesel: no plug, the central injector sits there)
   const sparkAt = 720 - s.sparkBtdc;
   if (!e.diesel) g.fillStyle = '#57534E', g.fillRect(X(-0.05 * B), Y(deck + headH * 0.9), 0.1 * B * k, headH * 0.86 * k);
-  if (!e.diesel && s.running && wrapDeg(phi - sparkAt) < 8) {
+  if (e.glow) {
+    // no spark: the platinum coil glows, bright when the igniter clip feeds it, dull from its own combustion heat afterwards
+    const hot = s.starter ? 1 : s.running ? 0.45 + 0.3 * heat : 0;
+    g.strokeStyle = hot > 0.8 ? '#FFD9A0' : '#FF6B1A'; g.globalAlpha = 0.2 + 0.8 * hot; g.lineWidth = 2; g.shadowColor = '#FF6B1A'; g.shadowBlur = 12 * hot;
+    g.beginPath(); for (let i = 0; i <= 20; i++) { const x = X(Math.sin(i * 1.57) * 0.045 * B), y = Y(deck + (0.02 + 0.004 * i) * B); if (i) g.lineTo(x, y); else g.moveTo(x, y); } g.stroke(); g.shadowBlur = 0; g.globalAlpha = 1;
+  } else if (!e.diesel && s.running && wrapDeg(phi - sparkAt) < 8) {
     g.strokeStyle = '#FFFFFF'; g.lineWidth = 2; g.shadowColor = '#FFB37A'; g.shadowBlur = 14;
     g.beginPath(); g.moveTo(X(0), Y(deck + 0.04 * B));
     for (let i = 1; i <= 4; i++) g.lineTo(X((i % 2 ? 1 : -1) * 0.04 * B), Y(deck + 0.04 * B - i * 0.025 * B));
@@ -224,7 +229,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt
   g.fillStyle = PHASE_COLORS[st]; g.font = `700 15px ${SANS}`;
   g.fillText(st[0].toUpperCase() + st.slice(1) + ' stroke', tx, ringH + 14);
   g.font = `12px ${FONT}`; g.fillStyle = '#D6D3D1';
-  g.fillText(valveless ? '2-stroke · ports, no valves' : `in ${inMm.toFixed(1)} · ex ${exMm.toFixed(1)} mm`, tx, ringH + 32);
+  g.fillText(valveless ? 'ports, no valves' : `in ${inMm.toFixed(1)} · ex ${exMm.toFixed(1)} mm`, tx, ringH + 32);
   if (gap <= 0) { g.textAlign = 'left'; badge(g, tx - 48, ringH + 40, 'Valve hits piston', '#EF4444'); }
   else if (s.vtec) { g.textAlign = 'left'; badge(g, tx - 22, ringH + 40, 'VTEC', '#EF4444'); }
 }
@@ -429,11 +434,16 @@ function drawTwoStrokePorts(g: CanvasRenderingContext2D, X: XY, Y: XY, k: number
   g.fillStyle = '#141414'; g.fillRect(X(R + 0.18 * B), Y(exTop), 0.9 * B * k, 0.38 * B * k);
   g.strokeStyle = '#4D4D4D'; g.lineWidth = 1; g.strokeRect(X(R + 0.18 * B), Y(exTop), 0.9 * B * k, 0.38 * B * k);
   port(-R - 0.18 * B, trTop, 0.3 * B, '#34D399', 'Transfer', -1);
+  // the third window: a boost port in the back of the liner, aimed at the head
+  const bw = 0.34 * B, open3 = Math.min(1, Math.max(0, (trTop - crown) / (0.26 * B)));
+  g.setLineDash([3, 3]); g.strokeStyle = '#6EE7B7'; g.lineWidth = 1; g.strokeRect(X(-bw / 2), Y(trTop), bw * k, 0.26 * B * k); g.setLineDash([]);
+  if (open3) { g.fillStyle = '#34D399'; g.globalAlpha = 0.35 * open3; g.fillRect(X(-bw / 2), Y(trTop), bw * k, 0.26 * B * k * open3); g.globalAlpha = 1; }
+  if (e.id !== 'yz250') return;
   // power valve: a blade that lowers the exhaust port top at low rpm (YPVS)
   const pv = Math.min(1, Math.max(0, (s.rpm - 5500) / 2500));
   g.fillStyle = '#A8A29E'; g.fillRect(X(R), Y(exTop + 0.06 * B), 0.18 * B * k, (0.04 + 0.12 * (1 - pv)) * B * k);
   if (B * k > 70) { g.font = `11px ${SANS}`; g.fillStyle = '#A8A29E'; g.textAlign = 'center'; g.fillText(`power valve ${pv > 0.5 ? 'open' : 'low'}`, X(R + 0.6 * B), Y(exTop - 0.38 * B) + 28); }
-  void deck; void e;
+  void deck;
 }
 
 /**
@@ -482,6 +492,13 @@ function drawFuel(g: CanvasRenderingContext2D, X: XY, Y: XY, k: number, e: Engin
     }
     g.globalAlpha = 1;
     if (B * k > 70) { g.fillStyle = '#9FE7E1'; g.font = `600 11px ${SANS}`; g.textAlign = 'center'; g.fillText('Carb', X(ox + 0.1 * B), Y(oy + 0.32 * B) - 4); }
+    return;
+  }
+  if (e.twoStroke) {
+    // electronic injection straight into the crankcase: a pulse on the up stroke, while the case draws air
+    injector(-R - 0.1 * B, 0.12 * B, 1.1, 0.34 * B);
+    if (phi > 380 && phi < 380 + span * 0.7) cone(-R - 0.08 * B, 0.1 * B, 0.1 * B, 0.02 * B, 0.2 * B, '#9FE7E1', 0.75 * dense);
+    if (B * k > 70) { g.fillStyle = '#9FE7E1'; g.font = `600 11px ${SANS}`; g.textAlign = 'right'; g.fillText('Injector', X(-R - 0.24 * B), Y(-0.05 * B)); }
     return;
   }
   const portShare = sys === 'port' ? 1 : sys === 'dual' ? Math.max(0, 1 - load * 1.4) : 0;

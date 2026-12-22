@@ -2,7 +2,9 @@
 import { ENGINES } from '../data/engines.ts';
 import { buildCylinders, cyclePhase, pinSplits, pistonAlpha, pinDistance, DEG } from './kinematics.ts';
 import { stockTorque, sweep } from './dyno.ts';
-import { newSimState, shiftTo, stepPhysics } from './physics.ts';
+import { fuelCut, newSimState, shiftTo, stepPhysics, tick } from './physics.ts';
+import { crankTarget, isCord, starterOf } from './starter.ts';
+import { stations } from './turbofan.ts';
 import { defaultTune } from './drivetrain.ts';
 import { STOCK_LAB, accAt, camDirection, camSet, coilHeights, contactGap, events, headDims, idleLope, kinematics, liftAt, lobeOutline, minClearance, stockSet, velAt, type Pt } from './valvetrain.ts';
 import { oilFeed, oilPressure, coldSoak, warnRpm } from './thermals.ts';
@@ -45,6 +47,7 @@ for (const e of ENGINES.flatMap(x => x.eras ?? [x])) {
     check(Math.abs(d.maxNm - e.peakNm) / e.peakNm < 0.02, `${e.id} peak Nm`);
     continue;
   }
+  if (e.jet) continue;
   const cyls = buildCylinders(e);
   const r = e.strokeMm / 2, L = e.rodMm;
   check(cyls.length === e.cylinders && e.bankOf.length === e.cylinders && e.rowOf.length === e.cylinders, `${e.id} cylinder arrays`);
@@ -133,8 +136,8 @@ const run = (id: string, patch: Record<string, unknown>, secs: number, setup?: (
     return { e, s, t, cyls, go: (secs: number, each?: (t: number) => void) => { for (let i = 1; i <= secs / D; i++) { stepPhysics(s, e, ind, cyls, D, t); check(Number.isFinite(s.rpm + s.theta + s.oilC + s.oilBar + s.mapBar + s.burn) && s.rpm >= 0 && s.theta >= 0 && s.theta < 720, `${id}: state stays finite and in range`); each?.(i * D); } } };
   };
   for (const e0 of ENGINES) {
-    if (e0.electric) continue;
-    const { e, s, go } = rig(e0.id), id = e.id;
+    if (e0.electric || e0.jet) continue;
+    const { e, s, t, go } = rig(e0.id), id = e.id;
     go(2); const hot = s.oilBar;
     // Stop: fuel goes at once, the crank ends at rest, and it does not start again by itself
     stopEngine(s); go(D); check(s.fuelGs === 0 && s.torqueNm === 0, `${id}: Stop cuts the fuel at once`);
@@ -144,8 +147,9 @@ const run = (id: string, patch: Record<string, unknown>, secs: number, setup?: (
     // cold start: the starter slows into every compression, then it catches, flares and settles on a fast idle
     coldSoak(s); startEngine(s, e); let lo = 1e9, hi = 0, sum = 0, n = 0;
     while (s.starter && n < 999) go(D, () => { n++; if (s.starter && s.crankT < 0.8) { lo = Math.min(lo, s.rpm); hi = Math.max(hi, s.rpm); sum += s.rpm; } });
-    const mean = sum / (0.8 / D); check(s.running && mean > 175 && mean < 320, `${id}: cranks at ${mean.toFixed(0)} rpm`);
-    check(hi - lo > (e.cylinders <= 4 && !e.rotary ? 80 : 2), `${id}: cranking speed ripples by ${(hi - lo).toFixed(0)} rpm`);
+    // each starter turns its engine at its own speed: a diesel labours at 165, a starter box spins a nitro engine at 3,200; cords are checked on their own
+    const mean = sum / (0.8 / D), want = crankTarget(e), cord = isCord(starterOf(e, t)); check(s.running && (cord || Math.abs(mean / want - 1) < 0.12), `${id}: cranks at ${mean.toFixed(0)} rpm, meant ${want}`);
+    check(cord || hi - lo > (e.cylinders <= 4 && !e.rotary ? 80 : 2), `${id}: cranking speed ripples by ${(hi - lo).toFixed(0)} rpm`);
     let flare = 0; go(4, () => { flare = Math.max(flare, s.rpm); });
     const fast = s.rpm; check(flare > e.idle && fast > e.idle * 1.05 && flare > fast * 0.9, `${id}: flares to ${flare.toFixed(0)}, fast idle ${fast.toFixed(0)}`);
     if (fuelSystemOf(e) !== 'carb' && !e.diesel && e.idle <= 1000) check(fast > 1150 && fast < 1650, `${id}: EFI fast idle ${fast.toFixed(0)} rpm`);
@@ -168,6 +172,59 @@ const run = (id: string, patch: Record<string, unknown>, secs: number, setup?: (
   check(a.hunt < 0.02 && b.hunt > 0.06 && b.hunt < 0.35, `K20C1 idle hunts by ${(a.hunt * 100).toFixed(0)} % stock, ${(b.hunt * 100).toFixed(0)} % with a race cam`);
   const wot = (id: string) => { const r = rig(id, { mode: 'dyno', dynoRpm: ENGINES.find(x => x.id === id)!.peakNmRpm[1] }); r.s.throttle = 1; r.go(4); return r.s.mapBar; };
   check(Math.abs(wot('s85')) < 0.02 && Math.abs(wot('2jz') - ENGINES.find(x => x.id === '2jz')!.stockBoostBar) < 0.1, 'MAP: 0 wide open without boost, the boost target with it');
+}
+// revving: every engine takes its own time from idle to the redline, the same at any frame rate, and falls back by itself
+{
+  const rev = (id: string, hz: number, patch = {}) => {
+    const e = ENGINES.find(x => x.id === id)!, s = newSimState(e), c = buildCylinders(e), t = { ...defaultTune(e), ...patch }, ind = { kind: e.stockInduction, boostBar: e.stockBoostBar }, go = (n: number) => { for (let i = 0; i < n * hz; i++) tick(s, e, ind, c, 1 / hz, t); };
+    go(1); s.pedal = 1; for (let i = 0; i < 15 * hz && !s.freeRev; i++) tick(s, e, ind, c, 1 / hz, t);
+    const up = s.freeRev; s.pedal = 0; let down = 0; while (s.rpm > e.idle * 1.4 && down < 20) { tick(s, e, ind, c, 1 / hz, t); down += 1 / hz; }
+    return { up, down };
+  };
+  const want: Record<string, [number, number]> = {
+    b2104: [0.25, 0.45], ms500i: [0.25, 0.35], dfv: [0.5, 0.8], r26b: [0.5, 0.8], f140ga: [0.5, 0.8], s85: [0.5, 0.8], r1cp4: [0.35, 0.6], k20c1: [0.9, 1.3], s58: [0.9, 1.3], '9a1': [0.9, 1.3],
+    ls3: [1, 1.5], hellcat: [1.2, 1.7], cummins67: [1.5, 2.4], gcv160: [0.8, 1.3], trentxwb: [5, 8],
+  };
+  const got: Record<string, { up: number; down: number }> = {};
+  for (const [id, [lo, hi]] of Object.entries(want)) {
+    const a = got[id] = rev(id, 60), b = rev(id, 144);
+    check(a.up >= lo && a.up <= hi, `${id}: idle to redline in ${a.up.toFixed(2)} s, wanted ${lo}–${hi}`);
+    check(Math.abs(a.up - b.up) < 0.02 && Math.abs(a.down - b.down) < 0.06, `${id}: 60 Hz ${a.up.toFixed(3)} / ${a.down.toFixed(2)} s, 144 Hz ${b.up.toFixed(3)} / ${b.down.toFixed(2)} s`);
+  }
+  check(got.cummins67.down > 3 * got.dfv.down && got.ms500i.down < 0.6, `rev-down: Cummins ${got.cummins67.down.toFixed(1)} s, DFV ${got.dfv.down.toFixed(1)} s, chainsaw ${got.ms500i.down.toFixed(2)} s`);
+  check(rev('ls3', 60, { flywheel: 0.5 }).up < got.ls3.up * 0.75 && rev('ls3', 60, { flywheel: 1.8 }).up > got.ls3.up * 1.4, 'a lighter flywheel revs faster, a heavy one slower');
+  // the limiter chatters: the spark comes back at a different speed every time; the fuel is off on the overrun
+  const e = ENGINES.find(x => x.id === 'k20c1')!, s = newSimState(e), ind = { kind: e.stockInduction, boostBar: e.stockBoostBar }, c = buildCylinders(e), cuts = new Set<number>(); s.pedal = 1;
+  for (let i = 0; i < 60 * 4; i++) { tick(s, e, ind, c, 1 / 60); if (s.cutAt) cuts.add(s.cutAt); }
+  check(cuts.size > 8 && [...cuts].every(r => r < fuelCut(e) && r > fuelCut(e) * 0.97), `limiter lets go at ${cuts.size} different speeds`);
+  s.pedal = 0; for (let i = 0; i < 40; i++) tick(s, e, ind, c, 1 / 60); check(s.overrun && s.fuelGs === 0 && s.torqueNm === 0 && s.mapBar < -0.6, 'no fuel on the overrun');
+}
+// starters: a cord fails once on a cold engine and catches on the second pull, the pinion is out of mesh once the engine runs
+for (const id of ['gcv160', 'ms500i', 'b2104', 'k20c1', 'cummins67']) for (const kind of ENGINES.find(x => x.id === id)!.starters ?? [undefined]) {
+  const e = ENGINES.find(x => x.id === id)!, s = newSimState(e), c = buildCylinders(e), t = { ...defaultTune(e), ...(kind && { starter: kind }) }, ind = { kind: e.stockInduction, boostBar: 0 }; let top = 0, pin = 0, pulls = 0;
+  const go = (secs: number) => { for (let i = 0; i < secs * 60; i++) { tick(s, e, ind, c, 1 / 60, t); if (!s.running) top = Math.max(top, s.rpm); pin = Math.max(pin, s.pinion, s.cord); } };
+  for (const cold of [false, true]) {
+    stopEngine(s); go(6); if (cold) coldSoak(s); top = pin = 0; const n = s.startEvt; startEngine(s, e, t); go(4); pulls = s.startEvt - n;
+    check(s.running && pin > 0.8 && s.pinion === 0 && s.cord === 0, `${id} ${kind ?? ''}: starts (${s.running}), hardware travels ${pin} and returns`);
+    if (isCord(starterOf(e, t))) check(pulls === (cold ? 2 : 1) && top > 150, `${id}: ${pulls} pulls ${cold ? 'cold' : 'warm'}, spun to ${top.toFixed(0)} rpm`);
+  }
+  if (id === 'b2104' && kind === 'bump-box') check(top > 2500 && top < 4000, `starter box spins it to ${top.toFixed(0)} rpm`);
+}
+// turbofan: start sequence, limits, spool order, shaft directions, pressures along the core
+for (const e of ENGINES.find(x => x.jet)!.eras!) {
+  const j = e.jet!, s = newSimState(e), q = s.jet!, t = defaultTune(e), go = (secs: number, each?: () => void) => { for (let i = 0; i < secs * 60; i++) { tick(s, e, { kind: 'NA', boostBar: 0 }, [], 1 / 60, t); check(Object.values(q).every(v => typeof v !== 'number' || Number.isFinite(v)) && Number.isFinite(s.rpm), `${e.eraLabel} stays finite`); each?.(); } }, name = `Trent ${e.eraLabel}`;
+  stopEngine(s); go(60); check(q.n3 === 0 && q.ff < 0.01 && q.thrustKn < 0.5, `${name} runs down (N3 ${q.n3.toFixed(1)} %)`);
+  startEngine(s, e, t); let light = 0, shut = 0, n1At30 = -1, idle = 0, time = 0;
+  go(40, () => { time += 1 / 60; if (!light && q.ff > 0.01 && q.ign) light = q.n3; if (n1At30 < 0 && q.n3 >= 30) n1At30 = q.n1; if (light && !shut && !q.sav) shut = q.n3; if (!idle && q.avail) idle = time; });
+  check(Math.abs(light - 25) < 1 && Math.abs(shut - 50) < 1 && n1At30 < 2, `${name}: light-off at N3 ${light.toFixed(1)} %, valve shut at ${shut.toFixed(1)} %, N1 ${n1At30.toFixed(1)} % when N3 passes 30`);
+  check(q.peakTgt > 550 && q.peakTgt < j.tgt.start && s.running && q.avail && idle < 25, `${name}: start peaks at ${q.peakTgt.toFixed(0)} °C, idle after ${idle.toFixed(0)} s`);
+  check(Math.abs(q.n1 - j.idle[0]) < 1.5 && Math.abs(q.n3 - j.idle[2]) < 1.5, `${name}: idles at N1 ${q.n1.toFixed(1)}, N3 ${q.n3.toFixed(1)}`);
+  const span = (k: 0 | 1 | 2) => ([q.n1, q.n2, q.n3][k] - j.idle[k]) / (j.toga[k] - j.idle[k]); s.pedal = 1; go(1.5);
+  check(span(2) > span(1) && span(1) > span(0), `${name}: N3 leads, N1 lags (${[0, 1, 2].map(k => (span(k as 0) * 100).toFixed(0)).join('/')} %)`);
+  let hot = 0; go(15, () => { hot = Math.max(hot, q.tgt); });
+  check([q.n1, q.n2, q.n3].every((n, k) => Math.abs(n - j.toga[k]) < 0.6) && Math.abs(q.thrustKn / j.thrustKn - 1) < 0.02 && hot < j.tgt.toga, `${name}: TOGA ${q.n1.toFixed(1)}/${q.n2.toFixed(1)}/${q.n3.toFixed(1)} %, ${q.thrustKn.toFixed(0)} kN, TGT ${hot.toFixed(0)} °C`);
+  const st = stations(e, q), p = (id: string) => st.find(x => x.id === id)!; check(Math.abs(p('P3').bar / p('P0').bar / j.opr - 1) < 0.03, `${name}: overall pressure ratio ${(p('P3').bar / p('P0').bar).toFixed(1)}`);
+  check(p('P4').c > p('P44').c && p('P44').c > p('P45').c && p('P45').c > p('P5').c && p('P4').bar > p('P44').bar && p('P44').bar > p('P45').bar && p('P5').bar >= 1, `${name}: the turbines take heat and pressure out in turn: ${st.map(x => `${x.id} ${x.c.toFixed(0)}° ${x.bar.toFixed(1)}`).join(', ')}`);
 }
 // forces on the piston: pressure squeezes the rod at firing, inertia stretches it at exhaust TDC and grows with rpm²
 for (const id of ['k20c1', 'ls3', 'gcv160', 'cummins67', 'yz250']) {

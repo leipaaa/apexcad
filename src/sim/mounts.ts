@@ -4,7 +4,7 @@ import { cyclePhase } from './kinematics.ts';
 /** Default unbalanced-inertia shake by architecture (0 = silky, 1 = single cylinder). */
 export function shakeOf(e: EnginePreset) {
   if (e.shake !== undefined) return e.shake;
-  if (e.electric) return 0;
+  if (e.electric || e.jet) return 0;
   if (e.rotary) return 0.02;
   const n = e.cylinders;
   if (n === 1) return 1;

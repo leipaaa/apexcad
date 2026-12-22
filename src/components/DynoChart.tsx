@@ -26,11 +26,11 @@ export default function DynoChart({ engine: e, induction, cam, rival }: Props) {
     for (let i = 0; i <= 4; i++) {
       const y = pt + H - (H * i) / 4;
       g.strokeStyle = '#1d1d1d'; g.beginPath(); g.moveTo(pl, y); g.lineTo(pl + W, y); g.stroke();
-      g.fillStyle = '#C08A2E'; g.textAlign = 'right'; g.fillText(((nmMax * i) / 4).toFixed(0), pl - 5, y + 3);
-      g.fillStyle = '#A8A29E'; g.textAlign = 'left'; g.fillText(((hpMax * i) / 4).toFixed(0), pl + W + 5, y + 3);
+      g.fillStyle = '#C08A2E'; g.textAlign = 'right'; g.fillText(((nmMax * i) / 4).toFixed(nmMax < 4 ? 2 : nmMax < 20 ? 1 : 0), pl - 5, y + 3);
+      g.fillStyle = '#A8A29E'; g.textAlign = 'left'; g.fillText(((hpMax * i) / 4).toFixed(hpMax < 20 ? 1 : 0), pl + W + 5, y + 3);
     }
     g.fillStyle = '#8F8C88'; g.textAlign = 'center';
-    const step = rpmMax - rpmMin > 10000 ? 2000 : rpmMax - rpmMin > 5000 ? 1000 : 500;
+    const step = rpmMax - rpmMin > 25000 ? 5000 : rpmMax - rpmMin > 10000 ? 2000 : rpmMax - rpmMin > 5000 ? 1000 : 500;
     for (let r = Math.ceil(rpmMin / step) * step; r <= rpmMax; r += step) {
       g.strokeStyle = '#1d1d1d'; g.beginPath(); g.moveTo(X(r), pt); g.lineTo(X(r), pt + H); g.stroke();
       g.fillText(`${r / 1000}k`, X(r), h - 7);
@@ -65,8 +65,8 @@ export default function DynoChart({ engine: e, induction, cam, rival }: Props) {
       g.fillStyle = col; g.textAlign = 'left'; g.fillText(txt, tx + 4, ty + 10);
       g.beginPath(); g.arc(x, y, 2.5, 0, Math.PI * 2); g.fill();
     };
-    tag(X(cur.rpm[kn]), YN(cur.nm[kn]), `${cur.nm[kn].toFixed(0)} Nm`, '#F59E0B');
-    tag(X(cur.rpm[kh]), YP(cur.hp[kh]), `${cur.hp[kh].toFixed(0)} hp`, '#F2F2F0');
+    tag(X(cur.rpm[kn]), YN(cur.nm[kn]), `${fig(cur.nm[kn])} Nm`, '#F59E0B');
+    tag(X(cur.rpm[kh]), YP(cur.hp[kh]), `${fig(cur.hp[kh])} hp`, '#F2F2F0');
     // live cursor at the current rpm
     const rx = X(Math.min(rpmMax, Math.max(rpmMin, s.rpm)));
     g.strokeStyle = s.limiter ? '#EF4444' : 'rgba(242,242,240,0.45)'; g.lineWidth = 1;
@@ -80,13 +80,15 @@ export default function DynoChart({ engine: e, induction, cam, rival }: Props) {
     <div className="panel-body">
       <div className="fo-head">
         <span className="legend"><span><i style={{ background: '#F2F2F0' }} />Power, hp<span className="w"> (right)</span></span><span><i style={{ background: '#F59E0B' }} />Torque, Nm<span className="w"> (left)</span></span>{isTurbo(induction.kind) || induction.kind !== 'NA' ? <span><i style={{ background: '#E879F9' }} />Boost</span> : null}</span>
-        <span className="muted">Peak <b className="num strong">{cur.maxHp.toFixed(0)} hp</b> · <b className="num strong">{cur.maxNm.toFixed(0)} Nm</b>{Math.abs(cur.maxHp - stock.maxHp) > 1 && <span className={cur.maxHp > stock.maxHp ? 'gain' : 'loss'}> {cur.maxHp > stock.maxHp ? '+' : '−'}{Math.abs(cur.maxHp - stock.maxHp).toFixed(0)} hp vs stock</span>}</span>
+        <span className="muted">Peak <b className="num strong">{fig(cur.maxHp)} hp</b> · <b className="num strong">{fig(cur.maxNm)} Nm</b>{Math.abs(cur.maxHp - stock.maxHp) > 1 && <span className={cur.maxHp > stock.maxHp ? 'gain' : 'loss'}> {cur.maxHp > stock.maxHp ? '+' : '−'}{Math.abs(cur.maxHp - stock.maxHp).toFixed(0)} hp vs stock</span>}</span>
       </div>
       <canvas ref={ref} className="fill" role="img" aria-label={`Dyno chart, power, torque and boost against rpm. Peak ${cur.maxHp.toFixed(0)} hp and ${cur.maxNm.toFixed(0)} Nm${rival ? `, compared with ${rival.name}` : ''}`} />
     </div>
   );
 }
 
+/** Two decimals for an engine that makes less than ten of anything. */
+const fig = (v: number) => v.toFixed(v < 10 ? 2 : 0);
 function niceMax(v: number) {
   const p = 10 ** Math.floor(Math.log10(v));
   return Math.ceil(v / p / 0.5) * 0.5 * p;

@@ -59,6 +59,7 @@ const knotCache = new WeakMap<EnginePreset, [number, number][]>();
 /** Stock torque (Nm) at rpm along the engine's published curve. */
 export function stockTorque(e: EnginePreset, rpm: number) {
   if (e.electric) return motorTorque(e, rpm);
+  if (e.jet) return e.peakNm * Math.min(1.1, rpm / e.redline) ** 1.75;      // fan power ∝ speed^2.75
   let k = knotCache.get(e);
   if (!k) { k = knots(e); knotCache.set(e, k); }
   // between the torque band and the power peak the engine holds its rated power, never more

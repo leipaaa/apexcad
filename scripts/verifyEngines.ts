@@ -17,7 +17,7 @@ const check = (ok: boolean, e: EnginePreset, msg: string) => { if (!ok) fails.pu
 
 /** Documented firing order, the crank angle between firings, and the angle between facing crankpins (0 = shared, 180 = boxer). */
 const DOC: Record<string, { order: string; gaps?: number[]; pins?: number; note?: string }> = {
-  gcv160: { order: '1', gaps: [720] }, yz250: { order: '1', gaps: [360], note: '2-stroke, fires every turn' },
+  gcv160: { order: '1', gaps: [720] }, yz250: { order: '1', gaps: [360], note: '2-stroke, fires every turn' }, ms500i: { order: '1', gaps: [360], note: '2-stroke, fires every turn' }, b2104: { order: '1', gaps: [360], note: '2-stroke, fires every turn' },
   m8114: { order: '1-2', gaps: [315, 405], pins: 0 }, g16e: { order: '1-2-3', gaps: [240] },
   r1cp4: { order: '1-3-2-4', gaps: [270, 180, 90, 180], note: 'crossplane' }, k20c1: { order: '1-3-4-2', gaps: [180] }, '3sge': { order: '1-3-4-2', gaps: [180] },
   '13brew': { order: '1-2', gaps: [180] }, r26b: { order: '1-3-2-4', gaps: [90] },
@@ -173,9 +173,29 @@ function resets(e: EnginePreset) {
   return fails.length === n ? 'ok' : 'FAIL';
 }
 
+/** Swept volume as printed on the maker's sheet: a preset must not drift from it. */
+const SHEET: Record<string, number> = { ms500i: 79.2, b2104: 3.49, gcv160: 160, yz250: 249 };
+for (const e of all) if (SHEET[e.id]) check(e.displacementCc === SHEET[e.id] && Math.abs((Math.PI / 4) * e.boreMm ** 2 * e.strokeMm / 1000 / SHEET[e.id] - 1) < 0.01, e, `displacement is not the documented ${SHEET[e.id]} cc`);
+
+/** A turbofan has no cylinders to measure: certified speeds and thrust at every detent, and no NaN in any mode. */
+function turbofan(e: EnginePreset) {
+  const n = fails.length, j = e.jet!, r = rig(e), q = r.s.jet!, out: number[] = [];
+  run(r, 4); const idle = `${r.s.rpm.toFixed(0)}`; check(Math.abs(r.s.rpm / e.idle - 1) < 0.02, e, `idles at ${idle} rpm`);
+  for (const [lever, n1, kn] of [[0.88, j.mct[0], j.mctKn], [1, j.toga[0], j.thrustKn]]) {
+    r.s.throttle = lever; run(r, 20);
+    check(Math.abs(q.n1 - n1) < 0.5, e, `N1 ${q.n1.toFixed(1)} % at lever ${lever}, certified ${n1}`);
+    // the certified MCT thrust is flat-rated for a hotter day than its N1 row, so it gets a wider margin
+    out.push(q.thrustKn / kn - 1); check(Math.abs(q.thrustKn / kn - 1) < (lever === 1 ? 0.01 : 0.12), e, `thrust ${q.thrustKn.toFixed(0)} kN at lever ${lever}, certified ${kn}`);
+    check(q.tgt < (lever === 1 ? j.tgt.toga : j.tgt.mct), e, `TGT ${q.tgt.toFixed(0)} °C over the limit`);
+  }
+  for (const mode of ['road', 'dyno', 'free'] as const) { r.t = { ...r.t, mode }; run(r, 0.3); check(!finite(r.s).length && !finite(q).length, e, `${mode}: ${finite(q)} not finite`); }
+  return { engine: name(e), 'displ.': '–', fires: '–', 'coil gap': '–', 'valve gap': '–', 'live hp': pct(out[1]), 'live Nm': pct(out[0]), 'worst Nm': '–', idle, limiter: '–', modes: 'ok', result: fails.length === n ? 'PASS' : 'FAIL' };
+}
+
 console.log('Firing angles (cylinder@crank angle)\n');
 const pct = (x: number) => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)}%`;
 const rows = all.map(e => {
+  if (e.jet) return turbofan(e);                  // 'live hp' = take-off thrust, 'live Nm' = max continuous thrust
   const n = fails.length, disp = geometry(e), fire = firing(e), spring = valves(e), p = parity(e), il = idleAndLimiter(e), rs = resets(e);
   check(Math.abs(p.hp) < 0.03, e, `live peak power off by ${pct(p.hp)}`);
   check(Math.abs(p.nm) < 0.03, e, `live peak torque off by ${pct(p.nm)}`);

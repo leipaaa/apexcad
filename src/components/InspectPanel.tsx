@@ -9,8 +9,9 @@ const FOCUS: [ExplodeFocus, string][] = [
   ['full', 'Full Engine'], ['valvetrain', 'Valvetrain & Timing'], ['rotating', 'Rotating Assembly'], ['induction', 'Induction & Turbo'],
 ];
 
+const JET_FOCUS: typeof FOCUS = [['full', 'Full Engine'], ['rotating', 'Modules'], ['valvetrain', 'Casings'], ['induction', 'Fan Case & Gearbox']];
 /** The focus presets an engine has: no valvetrain without poppet valves, no intake on a motor. */
-const focusOf = (e: EnginePreset) => FOCUS.filter(([k]) => (k !== 'valvetrain' || e.cam) && (k !== 'induction' || !e.electric));
+const focusOf = (e: EnginePreset) => e.jet ? JET_FOCUS : FOCUS.filter(([k]) => (k !== 'valvetrain' || e.cam) && (k !== 'induction' || !e.electric));
 /** Inspection settings survive an engine switch; only a focus the new engine lacks falls back to the full engine. */
 export const keepInspect = (v: InspectOptions, e: EnginePreset): InspectOptions => (focusOf(e).some(([k]) => k === v.focus) ? v : { ...v, focus: 'full' });
 

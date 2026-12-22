@@ -1,6 +1,6 @@
 import type { CamSet } from '../sim/valvetrain.ts';
 
-export type Layout = 'I' | 'F' | 'V' | 'W' | 'E' | 'R';
+export type Layout = 'I' | 'F' | 'V' | 'W' | 'E' | 'R' | 'T';
 export type Valvetrain = 'OHV' | 'OHC' | 'DOHC';
 export type InductionKind = 'NA' | 'turbo' | 'twin-turbo' | 'quad-turbo' | 'roots-sc' | 'twin-screw-sc' | 'centrifugal-sc';
 
@@ -58,8 +58,18 @@ export interface EnginePreset {
   fuelSystem?: FuelSystem;
   /** Engine-mount shake from unbalanced inertia, 0 (silky I6 / V12) .. 1 (single cylinder). */
   shake?: number;
-  /** Electric architecture; piston engines and rotaries leave it out. */
-  architecture?: 'ev-eesm' | 'ev-2speed';
+  /** Set where the family is not plain from the other fields; four-strokes and rotaries leave it out. */
+  architecture?: 'ev-eesm' | 'ev-2speed' | 'piston-2stroke' | 'turbofan-3spool';
+  /** Three-shaft turbofan: the piston fields are then unused (cylinders = 0). */
+  jet?: JetSpec;
+  /** Glow plug instead of a spark: runs on nitro fuel, the platinum coil lights the methanol. */
+  glow?: true;
+  /** How it is started; the first is the default, more than one gives a choice. Default: an electric starter on the ring gear. */
+  starters?: StarterKind[];
+  /** Cranking speed the starter reaches, rpm; default by size and layout (sim/starter.ts). */
+  crankRpm?: number;
+  /** Flywheel with its clutch (or blade, or converter): mass and radius of its rim. Calibrated so the free-rev time matches the real engine. */
+  flywheel?: { kg: number; rMm: number };
   plugsPerCyl?: 1 | 2;
   drySump?: boolean;
   /** Where a gear-driven valvetrain sits: the front of the block, or a gear in the middle of the crank. */
@@ -151,6 +161,33 @@ export interface MotorSpec {
   wheelRadiusM: number; vehicleKg: number; cd: number; frontalM2: number;
 }
 
+export type StarterKind = 'electric-bendix' | 'recoil-pull' | 'bump-box' | 'pull-start' | 'air-turbine' | 'none';
+
+export interface JetSpec {
+  fanMm: number; blades: number; lengthMm: number; dryKg: number;
+  bpr: number; opr: number; airKgS: number; nozzles: number;
+  stages: { ipc: number; hpc: number; hpt: number; ipt: number; lpt: number };
+  /** Shaft speeds that read 100 %, rpm. */
+  n100: [number, number, number];
+  /** Shaft speeds at ground idle, max continuous and take-off, % of n100. */
+  idle: [number, number, number]; mct: [number, number, number]; toga: [number, number, number];
+  thrustKn: number; mctKn: number;
+  tgt: { start: number; mct: number; toga: number; over: number };
+  fuelKgS: number;            // fuel flow at take-off thrust
+}
+
+/** Live turbofan state (sim/turbofan.ts). Speeds in % of the 100 % rpm. */
+export interface JetState {
+  n1: number; n2: number; n3: number;
+  a1: number; a2: number; a3: number;      // shaft angles, degrees (LP and IP counter-clockwise from the rear, HP clockwise)
+  tgt: number; ff: number; thrustKn: number;
+  phase: 'off' | 'start' | 'run';
+  sav: boolean; ign: boolean; lit: number; avail: boolean;   // start air valve, igniters, 0..1 flame, ground idle reached
+  duct: number;                            // start air pressure, psi
+  ats: number;                             // 0..1 air turbine starter speed
+  peakTgt: number;                         // hottest TGT of the last start
+}
+
 /** Exterior finish, matched to photos of the production engine. Colours are hex strings. */
 export interface EngineLook {
   block: string;             // block / head casting
@@ -203,6 +240,24 @@ export interface SimState {
   lastFired: number;    // 0-based
   coolantC: number;
   egtC: number;
+  // charge, load and rev diagnostics (sim/physics.ts)
+  pedal: number;        // 0..1 where the foot (or slider) is; throttle follows it at the speed a butterfly can move
+  air: number;          // 0..1 cylinder charge behind the plenum lag, 1 = all the air the engine can breathe at this rpm
+  shutT: number;        // seconds since the throttle closed
+  overrun: boolean;     // deceleration fuel cut
+  puddle: number;       // fuel film in the ports / crankcase, follows the throttle late
+  cutAt: number;        // rpm at which the limiter lets the spark back in, different every time
+  acc: number;          // time left over from the last frame's fixed steps
+  alpha: number;        // angular acceleration, rad/s²
+  revT: number; freeRev: number;              // running and last idle → redline time, s
+  // starter hardware (sim/starter.ts)
+  starterT: number;     // seconds since the starter was asked for
+  pinion: number;       // 0..1 Bendix pinion travel, or starter-box wheel height
+  cord: number;         // 0..1 how far the recoil cord is out
+  tugs: number;         // pulls still to come
+  yanks: number;        // pulls so far without a start
+  startEvt: number;     // incremented when a starter engages, a cord is pulled or a contactor closes
+  jet?: JetState;
   bovEvent: number;     // incremented when blow-off fires
   prevThrottle: number;
   gear: number;         // 0 = neutral (engine on the stand), 1… = in the car
@@ -239,7 +294,7 @@ export interface SimState {
 }
 
 export type SimMode = 'free' | 'dyno' | 'road';
-export type FuelId = 'regular' | 'premium' | 'e85' | 'race' | 'diesel';
+export type FuelId = 'regular' | 'premium' | 'e85' | 'race' | 'diesel' | 'nitro20' | 'nitro25' | 'nitro30';
 export type BoxId = 'factory' | 'hothatch' | 'gt' | 'superbike' | 'diesel' | 'ev' | 'mower' | 'custom';
 
 /** Everything the user tunes outside the engine itself: test mode, gearbox, ECU, exhaust. */
@@ -251,6 +306,8 @@ export interface Tune {
   evSound: 0 | 1 | 2;          // Comfort / Sport / Eco Pro
   exhaustMode: 0 | 1 | 2; uel: boolean; flutter: boolean;
   cam: CamLab;
+  starter: StarterKind;
+  flywheel: number;            // flywheel weight, 1 = standard
 }
 
 export interface ViewOptions {

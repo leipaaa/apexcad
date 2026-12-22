@@ -33,14 +33,14 @@ function gap(P, meshes, skip, max) {
 export async function run(only, explode = 0) {
   const { ENGINES } = await import('/src/data/engines.ts'), { buildCylinders } = await import('/src/sim/kinematics.ts');
   const { buildEngine3D } = await import('/src/scene/buildEngine3D.ts'), { buildRotary3D } = await import('/src/scene/buildRotary3D.ts'), { buildMotor3D } = await import('/src/scene/buildMotor3D.ts');
-  const { loadParts } = await import('/src/scene/parts.ts'), { createExplodedView } = await import('/src/scene/explodedView.ts');
+  const { buildTurbofan3D } = await import('/src/scene/buildTurbofan3D.ts'), { loadParts } = await import('/src/scene/parts.ts'), { createExplodedView } = await import('/src/scene/explodedView.ts');
   await loadParts();
   const out = [], P = new THREE.Vector3(), ids = only && [only].flat();
   let pipes = 0, badges = 0;
   for (const e of ENGINES) {
     if (ids && !ids.includes(e.id)) continue;
-    for (const kind of e.electric || explode ? [e.stockInduction] : ['NA', 'turbo', 'twin-turbo', 'quad-turbo', 'roots-sc', 'twin-screw-sc', 'centrifugal-sc']) {
-      const ind = { kind, boostBar: 1 }, tag = `${e.id}/${kind}`, rig = (() => { try { return e.electric ? buildMotor3D(e) : e.rotary ? buildRotary3D(e, ind) : buildEngine3D(e, buildCylinders(e), ind); } catch (x) { out.push(`${tag}: build failed, ${x}`); return null; } })();
+    for (const kind of e.electric || e.jet || explode ? [e.stockInduction] : ['NA', 'turbo', 'twin-turbo', 'quad-turbo', 'roots-sc', 'twin-screw-sc', 'centrifugal-sc']) {
+      const ind = { kind, boostBar: 1 }, tag = `${e.id}/${kind}`, rig = (() => { try { return e.jet ? buildTurbofan3D(e) : e.electric ? buildMotor3D(e) : e.rotary ? buildRotary3D(e, ind) : buildEngine3D(e, buildCylinders(e), ind); } catch (x) { out.push(`${tag}: build failed, ${x}`); return null; } })();
       if (!rig) continue;
       let view;
       if (explode) { const host = new THREE.Group(); host.add(rig.root); view = createExplodedView(host); view.bind(rig.root); view.update({ explode, focus: 'full' }, 100); host.updateMatrixWorld(true); }

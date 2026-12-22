@@ -13,9 +13,9 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const COOL = new THREE.Color('#22d3ee'), WARM = new THREE.Color('#ffb454');
 
 /** Air-cooled engines carry their fins, the mower its bare barrel; everything else has a water jacket. */
-export const hasCoolant = (e: EnginePreset) => !e.look.finned && !e.verticalShaft;
+export const hasCoolant = (e: EnginePreset) => !e.look.finned && !e.verticalShaft && !e.jet;
 /** Two-strokes burn their oil, the mower splashes it, and an electric motor has no pressure-fed bearings. */
-export const hasPressureOil = (e: EnginePreset) => !e.electric && !e.twoStroke && !e.verticalShaft;
+export const hasPressureOil = (e: EnginePreset) => !e.electric && !e.twoStroke && !e.verticalShaft && !e.jet;
 
 /** Down one row of a radiator and back to where the stream began. `up` is the engine frame's direction that points at the sky. */
 function throughCooler(pts: THREE.Vector3[], at: THREE.Vector3, up: THREE.Vector3, across: THREE.Vector3, h: number, x: number): FluidPath {

@@ -3,6 +3,7 @@ import type { Tune } from '../types/engine.ts';
 import { ENGINES } from '../data/engines.ts';
 import { compareFigures } from './compare.ts';
 import { PROFILES, defaultTune } from './drivetrain.ts';
+import { fuelsFor } from './fuelEcu.ts';
 import { decodeBuild, encodeBuild, pack, type Build } from './shareBuild.ts';
 
 let fails = 0;
@@ -19,15 +20,16 @@ for (const e of ALL) {
   const stock: Build = { engine: e, induction: { kind: e.stockInduction, boostBar: e.stockBoostBar }, tune: defaultTune(e) }, what = `${e.id} ${e.eraLabel ?? ''}`;
   same(stock, what);
   if (e.electric) { same({ ...stock, tune: { ...stock.tune, evSound: 2 } }, `${what} EV sound`); continue; }
+  if (e.jet) { check(decodeBuild(encodeBuild({ ...stock, induction: { kind: 'turbo', boostBar: 1 } })) === null, `${what}: no turbo on a jet`); continue; }
   const tune: Tune = {
-    ...stock.tune, fuel: e.diesel ? 'diesel' : 'e85', lambda: 0.93, timing: -7, cam: e.cam ? { inPhase: 12, exPhase: -9, inDur: 20, exDur: -30, lift: 1.13 } : stock.tune.cam,
+    ...stock.tune, fuel: fuelsFor(e).at(-2) ?? 'diesel', lambda: 0.93, timing: -7, cam: e.cam ? { inPhase: 12, exPhase: -9, inDur: 20, exDur: -30, lift: 1.13 } : stock.tune.cam,
     exhaustMode: 2, uel: false, flutter: true,
   };
   same({ engine: e, induction: { kind: 'twin-screw-sc', boostBar: 1.35 }, tune: { ...tune, box: 'superbike' } }, `${what} modified`);
   const custom = stock.tune.custom;
   same({ ...stock, tune: { ...tune, box: 'custom', custom: { ...custom, final: 5.123, ratios: custom.ratios.map(r => +(r * 0.9).toFixed(3)) } } }, `${what} custom ratios`);
   // the longest link the controls can produce
-  same({ engine: e, induction: { kind: 'centrifugal-sc', boostBar: 1.35 }, tune: { ...tune, fuel: e.diesel ? 'diesel' : 'premium', timing: -12, cam: e.cam ? { inPhase: -25, exPhase: -25, inDur: -30, exDur: -30, lift: 1.13 } : tune.cam,
+  same({ engine: e, induction: { kind: 'centrifugal-sc', boostBar: 1.35 }, tune: { ...tune, fuel: fuelsFor(e)[1] ?? 'diesel', timing: -12, cam: e.cam ? { inPhase: -25, exPhase: -25, inDur: -30, exDur: -30, lift: 1.13 } : tune.cam,
     box: 'custom', custom: { ...custom, final: 14.999, ratios: custom.ratios.map((_, i) => +(14.999 - i).toFixed(3)) } } }, `${what} longest`);
   same({ ...stock, tune: { ...tune, box: 'custom', custom: { ...PROFILES.gt, label: 'Custom', ratios: [...PROFILES.gt.ratios] } } }, `${what} custom from GT`);
 }
@@ -44,7 +46,7 @@ const hostile: string[] = [
   ...['', '1', '-1', '9', '0.5', 'length', '__proto__'].map(v => link({ 2: v })),
   ...['', 'nitrous', '__proto__', 'toString'].map(v => link({ 3: v })),
   ...[4, 6, 7].flatMap(i => ['', 'NaN', 'Infinity', '-Infinity', '1e3', '0x10', ' 1', '1,2', '--1', '9'.repeat(40), '<script>'].map(v => link({ [i]: v }))),
-  ...['', 'diesel', '__proto__', 'nitro'].map(v => link({ 5: v })),
+  ...['', 'diesel', '__proto__', 'nitro', 'nitro25'].map(v => link({ 5: v })),
   ...['', '0,0,0,0', '0,0,0,0,1,1', '0,0,0,0,', 'a,0,0,0,1', '0,0,NaN,0,1'].map(v => link({ 8: v })),
   ...['', '000', '00000', '3000', '0200', '0020', '0003', 'abcd', '-000'].map(v => link({ 9: v })),
   ...['', 'ev', '__proto__', 'constructor', 'custom'].map(v => link({ 10: v })),
@@ -60,8 +62,8 @@ check(!!wildBox && wildBox.final === 0.5 && wildBox.ratios[0] === 15 && wildBox.
 
 for (const e of ALL) {
   const c = compareFigures(e), within = (v: number | null, lo: number, hi: number) => v === null || (Number.isFinite(v) && v >= lo && v <= hi);
-  check(within(c.hp, 1, 3000) && within(c.nm, 1, 5000) && within(c.redline, 1000, 30000) && within(c.hpPerL, 10, 500) && within(c.pistonMs, 4, 32) && within(c.t100, 1.5, 30), `${e.id} compare figures ${JSON.stringify(c)}`);
-  check((c.hpPerL === null) === !!e.electric && (c.pistonMs === null) === !!(e.electric || e.rotary), `${e.id} n/a where a figure has no meaning`);
+  check(within(c.hp, 1, 3000) && within(c.nm, 0.5, 5000) && within(c.redline, 1000, 45000) && within(c.hpPerL, 10, 800) && within(c.thrustKn, 100, 600) && within(c.pistonMs, 4, 32) && within(c.t100, 1.5, 30), `${e.id} compare figures ${JSON.stringify(c)}`);
+  check((c.hpPerL === null) === !!(e.electric || e.jet) && (c.pistonMs === null) === !!(e.electric || e.rotary || e.jet), `${e.id} n/a where a figure has no meaning`);
   check(!!e.electric || !!e.gearbox || c.t100 === null, `${e.id} no 0-100 on a generic car`);
   check(compareFigures(e) === c, `${e.id} figures are cached`);
 }

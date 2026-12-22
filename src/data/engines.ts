@@ -53,6 +53,34 @@ const BASE: EnginePreset[] = [
     peakHp: 46.1, peakHpRpm: 8500, peakNm: 40, peakNmRpm: [7600, 7600], redline: 9800, idle: 1600,
   },
   {
+    // Stihl MS 500i, owner's manual: 79.2 cm³, 5.0 kW (6.8 PS), idle 3,000 ± 50, 6.2 kg, 3/8" 7-tooth sprocket. Bore and stroke are not in it:
+    // 52 × 37.3 mm is the pair that gives its displacement. shortcut: rod, compression and torque curve are typical of the class.
+    id: 'ms500i', architecture: 'piston-2stroke', fuelSystem: 'port', twoStroke: true, shake: 0.9, starters: ['recoil-pull'], crankRpm: 700,
+    torqueShape: [[3000, 0.55], [5000, 0.74], [6500, 0.9]],
+    sound: { pipeMs: [1.1, 1.1], muffler: 3000, rasp: 0.95, body: 460, lump: 0.35, formants: [820, 2900], sharp: 0.95, drive: 0.85, intake: 0.35, skew: 0, whistle: 0, crackle: 0.1, lope: 0.18, level: 1.3 },
+    look: { block: '#b9b8b0', cover: '#2b2c2e', finish: 'satin', plenum: '#26272a', coils: 'none', spark: 'coil', race: true, finned: true },
+    name: 'Stihl MS 500i', car: 'Professional chainsaw (2019–), 6.2 kg', layout: 'I', configLabel: '1-cyl 2-stroke, electronic injection',
+    cylinders: 1, displacementCc: 79.2, boreMm: 52, strokeMm: 37.3, rodMm: 66, compression: 9.5,
+    valvetrain: 'OHC', valvesPerCyl: 0, valvetrainLabel: 'No valves: piston ports, stratified transfers',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Electronic crankcase fuel injection, no carburettor',
+    firingOrder: [1], ...inline(1), numberingNote: 'Two-stroke: fires every 360°. The injector meters fuel straight into the crankcase, so there is no choke to set.',
+    peakHp: 6.7, peakHpRpm: 10000, peakNm: 5.2, peakNmRpm: [7800, 7800], redline: 14000, idle: 3000,
+  },
+  {
+    // O.S. Speed B2104: 3.49 cm³, 16.27 × 16.80 mm, 2.68 PS @ 34,000 rpm, 4,000–42,000 rpm, 352 g (O.S. / e1rc.com data sheet).
+    // shortcut: rod, compression and the curve below the power peak are typical of a .21 off-road engine on an EFRA 2155 pipe.
+    id: 'b2104', architecture: 'piston-2stroke', fuelSystem: 'carb', twoStroke: true, glow: true, pipeRpm: 32000, shake: 0.8, starters: ['bump-box', 'pull-start'], crankRpm: 3200,
+    torqueShape: [[5000, 0.36], [12000, 0.5], [18000, 0.66], [24000, 0.9]],
+    sound: { pipeMs: [0.55, 0.55], muffler: 5200, rasp: 1, body: 900, lump: 0.3, formants: [1500, 4300], sharp: 1, drive: 0.8, intake: 0.25, skew: 0, whistle: 0, crackle: 0.12, lope: 0.3, level: 1.2 },
+    look: { block: '#24262a', cover: '#1c2f57', finish: 'satin', plenum: '#1b1c1f', coils: 'none', race: true, finned: true },
+    name: 'O.S. Speed B2104', car: '1:8 nitro buggy, 352 g', layout: 'I', configLabel: '1-cyl 2-stroke, glow ignition',
+    cylinders: 1, displacementCc: 3.49, boreMm: 16.27, strokeMm: 16.8, rodMm: 29, compression: 11,
+    valvetrain: 'OHC', valvesPerCyl: 0, valvetrainLabel: 'No valves: 3-port liner, drum intake through the crankshaft',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: '22E two-needle slide carburettor',
+    firingOrder: [1], ...inline(1), numberingNote: 'Two-stroke with no spark: the platinum coil of the T-P3 glow plug lights methanol and nitromethane.',
+    peakHp: 2.64, peakHpRpm: 34000, peakNm: 0.59, peakNmRpm: [28500, 28500], redline: 42000, idle: 4500,
+  },
+  {
     // Harley-Davidson Milwaukee-Eight 114: 1868 cc, 102 × 114.3 mm, 10.5:1, one shared crankpin (fork-and-blade rods).
     // H-D: 155 Nm @ 3,250 rpm; ~94 hp @ 5,020. The 161 Nm @ 3,000 often quoted is the US rating. shortcut: rod length from memory.
     id: 'm8114', fuelSystem: 'port', shake: 0.75,
@@ -254,7 +282,7 @@ const BASE: EnginePreset[] = [
     peakHp: 789, peakHpRpm: 8500, peakNm: 718, peakNmRpm: [7000, 7000], redline: 8900, idle: 1000,
   },
   {
-    id: 'w16', fuelSystem: 'port', torqueShape: [[1000, 0.55], [1500, 0.8]], sound: { pipeMs: [3.9, 4.2], muffler: 560, rasp: 0.18, body: 95, lump: 0.06, formants: [135, 620], sharp: 0.2, drive: 0.15, intake: 0.2, skew: 0.1, whistle: 0.85, crackle: 0, lope: 0, level: 1.5 }, look: { block: '#a9aaa7', cover: '#2b2e32', finish: 'satin', strip: '#2b2e32', plenum: '#a9aaa7', coils: 'strip', intake: 'cac' }, name: 'Bugatti 8.0 W16', car: 'Bugatti Chiron', layout: 'W', configLabel: 'W16 (2 × 15° VR8 at 90°)',
+    id: 'w16', fuelSystem: 'port', torqueShape: [[1000, 0.55], [1500, 0.8]], sound: { pipeMs: [3.9, 4.2], muffler: 560, rasp: 0.18, body: 95, lump: 0.06, formants: [135, 620], sharp: 0.2, drive: 0.15, intake: 0.2, skew: 0.1, whistle: 0.85, crackle: 0, lope: 0, level: 1.5 }, look: { block: '#a9aaa7', cover: '#b9bab7', finish: 'satin', strip: '#a4a5a2', plenum: '#a9aaa7', coils: 'side', intake: 'cac' }, name: 'Bugatti 8.0 W16', car: 'Bugatti Chiron', layout: 'W', configLabel: 'W16 (2 × 15° VR8 at 90°)',
     cylinders: 16, displacementCc: 7993, boreMm: 86, strokeMm: 86, rodMm: 142, compression: 9.0,
     valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 64v (4 camshafts)',
     stockInduction: 'quad-turbo', stockBoostBar: 1.9, inductionLabel: 'Two-stage quad-turbo, water-to-air coolers, 32 port injectors',
@@ -407,6 +435,24 @@ const BASE: EnginePreset[] = [
     numberingNote: 'Cylinders 1–6 on one bank, 7–12 opposite (1 faces 7). Opposite pistons share a crankpin: a 180° V12, not a boxer.',
     peakHp: 572, peakHpRpm: 8400, peakNm: 510, peakNmRpm: [6600, 6600], redline: 8700, idle: 1100, plugsPerCyl: 2, drySump: true, driveAt: 'centre',
   },
+  {
+    // Rolls-Royce Trent XWB. EASA TCDS E.111 issue 12: architecture, 100 % speeds, ratings, TGT limits, dry weights, shaft directions.
+    // Rolls-Royce / Wikipedia: 22 blades, 3.00 m fan, 9.6:1 bypass, 50:1 pressure ratio, 1,436 kg/s, 5,812 mm long.
+    // shortcut: idle speeds, take-off fuel flow and the shaft power behind peakHp / peakNm (1,436 kg/s through a 1.5:1 fan) are estimates.
+    id: 'trentxwb', eraLabel: 'XWB-84', architecture: 'turbofan-3spool', starters: ['air-turbine'],
+    jet: {
+      fanMm: 3000, blades: 22, lengthMm: 5812, dryKg: 7277, bpr: 9.6, opr: 50, airKgS: 1436, nozzles: 20, stages: { ipc: 8, hpc: 6, hpt: 1, ipt: 2, lpt: 6 },
+      n100: [2700, 8200, 12600], idle: [22, 48, 62], mct: [96.8, 98.5, 96.4], toga: [99.1, 100.1, 98.2],
+      thrustKn: 375, mctKn: 317.6, tgt: { start: 700, mct: 850, toga: 900, over: 920 }, fuelKgS: 2.9,
+    },
+    sound: { pipeMs: [4, 4], muffler: 2200, rasp: 0.2, body: 120, lump: 0, formants: [180, 900], sharp: 0.2, drive: 0.2, intake: 0.6, skew: 0, whistle: 1, crackle: 0, lope: 0, level: 1 },
+    look: { block: '#8d9095', cover: '#5b5e63', finish: 'satin', plenum: '#2a2c30', coils: 'none', race: true },
+    name: 'Rolls-Royce Trent XWB', car: 'Airbus A350-900', layout: 'T', configLabel: 'Three-shaft turbofan, 9.6:1 bypass',
+    cylinders: 0, displacementCc: 0, boreMm: 3000, strokeMm: 0, rodMm: 0, compression: 50,
+    valvetrain: 'OHC', valvesPerCyl: 0, valvetrainLabel: 'None', stockInduction: 'NA', stockBoostBar: 0, inductionLabel: '22 swept titanium fan blades',
+    firingOrder: [], bankOf: [], rowOf: [], numberingNote: 'Three concentric shafts. Seen from the rear, LP and IP turn counter-clockwise and HP clockwise.',
+    peakHp: 73000, peakHpRpm: 2676, peakNm: 194200, peakNmRpm: [2676, 2676], redline: 2676, idle: 594,
+  },
 ];
 
 /**
@@ -444,13 +490,25 @@ const HEADS: Record<string, [ValvetrainType, TimingDrive, CamCard]> = {
   p912: ['dohc-bucket', 'gear-drive', cam(12.1, 10.5, 262, 246, 104, 106, 47.5, 40.5, 32, 33, { est })],
   w16: ['dohc-finger-follower', 'chain-rear', cam(9.5, 9, 196, 194, 120, 114, 32, 28, 13, 13, { vvtIn: 30, vvtEx: 15, est })],
 };
+const JET84 = BASE.find(b => b.id === 'trentxwb')!.jet!;
 /** Other states of tune of the same engine, switched in the viewport. */
 const ERAS: Record<string, Partial<EnginePreset>[]> = {
   // 1967 debut (Zandvoort): sources give 405–410 bhp @ 9,000; 366 Nm @ 7,000 is the 1968 figure
   dfv: [{ eraLabel: '1967 debut', car: 'Lotus 49 (Formula 1, 1967)', compression: 11.5, peakHp: 410, peakHpRpm: 9000, peakNm: 366, peakNmRpm: [7000, 7000], redline: 9500, idle: 1500, torqueShape: [[3500, 0.55], [5000, 0.76], [6200, 0.94]] }],
+  trentxwb: [{
+    eraLabel: 'XWB-97', car: 'Airbus A350-1000', peakHp: 86000, peakHpRpm: 2816, peakNm: 217500, peakNmRpm: [2816, 2816], redline: 2816,
+    jet: { ...JET84, dryKg: 7549, mct: [100.4, 100.6, 97.6], toga: [104.3, 102.6, 99.9], thrustKn: 431, mctKn: 369.6, fuelKgS: 3.4 },
+  }],
+};
+/** Flywheel, clutch and (automatic) flexplate + converter: kg, rim radius mm. The mass is set so that idle to redline in neutral takes as long as on the real engine. */
+const FLYWHEEL: Record<string, [number, number]> = {
+  gcv160: [4.85, 75], yz250: [1.32, 55], ms500i: [0.145, 42], b2104: [0.06, 17], m8114: [6.45, 150], g16e: [12.5, 120], r1cp4: [2.3, 70], k20c1: [14.7, 125], '3sge': [6.9, 125],
+  '13brew': [6.8, 135], ej257: [13.5, 130], ea855: [18.9, 130], '2jz': [14.4, 140], rb26: [8.7, 140], cummins67: [105, 190], '9a1': [12.8, 130], vr38: [18.4, 135], ls3: [20.9, 155],
+  f136: [11.6, 130], voodoo: [12.3, 150], huracan: [13.5, 125], f140ga: [14.7, 130], w16: [54, 150], s58: [21.5, 130], s85: [15, 115], hellcat: [41.7, 165], r26b: [21.6, 105], dfv: [7.6, 92], p912: [15, 110],
 };
 export const ENGINES: EnginePreset[] = BASE.map(b => {
-  const h = HEADS[b.id], e: EnginePreset = h ? { ...b, valvetrainType: h[0], timingDrive: h[1], cam: h[2] } : b;
+  const h = HEADS[b.id], w = FLYWHEEL[b.id];
+  const e: EnginePreset = { ...b, ...(h && { valvetrainType: h[0], timingDrive: h[1], cam: h[2] }), ...(w && { flywheel: { kg: w[0], rMm: w[1] } }) };
   if (ERAS[e.id]) { const all = [e, ...ERAS[e.id].map(p => ({ ...e, ...p }))]; for (const x of all) x.eras = all; }
   return e;
 });

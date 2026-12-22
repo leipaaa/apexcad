@@ -8,7 +8,7 @@ type V3 = THREE.Vector3;
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const X = V(1, 0, 0), Y = V(0, 1, 0), Z = V(0, 0, 1);
 
-interface Places { covers: THREE.Group[]; heads: THREE.Group[]; accessories: THREE.Group; block: THREE.Group; fan: THREE.Group; alternator?: V3; pump?: V3 }
+interface Places { covers: THREE.Group[]; heads: THREE.Group[]; accessories: THREE.Group; block: THREE.Group; fan: THREE.Group; alternator?: V3; pump?: V3; /** Filled in here: where the starter's cable is bolted on. */ stud?: V3 }
 
 /**
  * Harnesses, plug leads, sensor wires, battery cables and radiator hoses of a piston engine. Every harness belongs to one
@@ -138,15 +138,11 @@ export function buildWiring(d: Dims, ext: ExtMat, H: HoseMats, sites: Sites, at:
     for (const z of [zs[0] + 0.6 * B, zs[2] - 0.5 * B]) { const k = p(z).addScaledVector(nrm, -0.05 * B).add(flat ? V(-0.28 * B, 0, 0) : V(0, -0.24 * B, 0)); r.rod(H.metal, k, k.clone().addScaledVector(nrm, 0.09 * B), 0.085 * B, 18); r.rod(H.metal, k, k.clone().addScaledVector(nrm, 0.13 * B), 0.035 * B, 6); branch(r, k.clone().addScaledVector(nrm, 0.07 * B).add(V(0, 0, -0.13 * B)), V(0, 0, -1), p(z - 0.35 * B), 0.7); }
   }
   if (at.alternator) {
-    // starter on the ring gear, battery stud on the crankcase; alternator and starter cables meet there, a braided strap earths the block
-    const r = bundle(at.block), two = sideGroups.length > 1, ang = flat ? 118 * DEG : (two ? 183 : 166) * DEG, R0 = cc + 0.24 * B, c = V(R0 * Math.cos(ang), R0 * Math.sin(ang), zMax - 0.42 * B), n = V(Math.cos(ang), Math.sin(ang), 0), t = V(-n.y, n.x, 0).multiplyScalar(Math.sign(-n.y) >= 0 ? 1 : -1);
-    const up = t.y > 0.2 || flat ? t : t.clone().negate(), alloy = ext('#a9abad', 0.55, 0.4, 0.8), black = ext('#1b1b1c', 0.55, 0.5, 0.3);
-    r.rod(black, c.clone().add(V(0, 0, -0.42 * B)), c.clone().add(V(0, 0, 0.24 * B)), 0.19 * B, 28); r.rod(alloy, c.clone().add(V(0, 0, 0.24 * B)), c.clone().add(V(0, 0, 0.44 * B)), 0.205 * B, 28); r.rod(alloy, c.clone().add(V(0, 0, -0.47 * B)), c.clone().add(V(0, 0, -0.42 * B)), 0.17 * B, 28);
-    const sol = c.clone().addScaledVector(up, 0.25 * B).addScaledVector(n, 0.05 * B); r.rod(black, sol.clone().add(V(0, 0, -0.18 * B)), sol.clone().add(V(0, 0, 0.26 * B)), 0.095 * B, 20); r.rod(alloy, c.clone().add(V(0, 0, 0.3 * B)), sol.clone().add(V(0, 0, 0.3 * B)), 0.11 * B, 14);
+    // battery stud on the crankcase: the alternator's and the starter's cables meet there; a braided strap earths the block
+    const r = bundle(at.block), two = sideGroups.length > 1;
     const stud = flat ? V(-0.55 * cc, cc, (zMin + zMax) / 2 - 0.3 * B) : V(-cc, two ? -0.12 * B : 0.28 * B, Math.min((zMin + zMax) / 2 - 0.3 * B, zMax - 1.6 * B)), nn = flat ? Y : V(-1, 0, 0);
     r.box(H.plug, stud.clone().addScaledVector(nn, 0.05 * B), nn, 0.2 * B, 0.3 * B, 0.1 * B); for (const q of [-1, 1]) r.rod(H.metal, stud.clone().add(V(0, 0, q * 0.07 * B)), stud.clone().addScaledVector(nn, 0.16 * B).add(V(0, 0, q * 0.07 * B)), 0.026 * B, 6);
-    const a = sol.clone().add(V(0, 0, -0.2 * B)), b = stud.clone().addScaledVector(nn, 0.125 * B).add(V(0, 0, 0.07 * B));
-    r.run(H.braid, [a, a.clone().add(V(0, 0, -0.16 * B)).addScaledVector(n, 0.04 * B), b.clone().add(V(0, 0, 0.2 * B)).addScaledVector(nn, 0.05 * B), b], 0.042 * B); r.cyl(H.charge, a.clone().add(V(0, 0, -0.03 * B)), Z, 0.06 * B, 0.1 * B); r.cyl(H.charge, b.clone().add(V(0, 0, 0.05 * B)), Z, 0.056 * B, 0.1 * B);
+    at.stud = stud.clone().addScaledVector(nn, 0.125 * B).add(V(0, 0, 0.07 * B));
     // charge lead: hangs from the alternator, its ring terminal on the stud
     const q = bundle(at.accessories), A = at.alternator.clone().add(flat ? V(-0.28 * B, 0.2 * B, 0.66 * B) : V(-0.12 * B, 0.3 * B, 0.66 * B)), E = stud.clone().addScaledVector(nn, 0.14 * B).add(V(0, 0, -0.07 * B));
     q.rod(H.metal, A.clone().add(V(0, 0, -0.08 * B)), A.clone().add(V(0, 0, 0.05 * B)), 0.03 * B, 6); q.cyl(H.charge, A.clone().add(V(0, 0, 0.02 * B)), Z, 0.055 * B, 0.09 * B);

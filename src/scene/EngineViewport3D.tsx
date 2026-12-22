@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { CylinderGeom, EnginePreset, InductionConfig, SimState, ViewOptions } from '../types/engine';
+import type { StarterKind, CylinderGeom, EnginePreset, InductionConfig, SimState, ViewOptions } from '../types/engine';
 import type { InspectOptions } from '../types/inspect';
 import { buildEngine3D, type EngineRig } from './buildEngine3D';
 import { buildMotor3D } from './buildMotor3D';
 import { buildRotary3D } from './buildRotary3D';
+import { buildTurbofan3D } from './buildTurbofan3D';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -43,15 +44,15 @@ function puffTexture(inner: string, outer: string) {
 /** Vapour sprites per exhaust outlet. */
 const WISPS = 7;
 
-export type CameraPreset = 'iso' | 'front' | 'side' | 'top' | 'cyl' | 'cam';
+export type CameraPreset = 'iso' | 'front' | 'side' | 'top' | 'cyl' | 'cam' | 'starter';
 
 interface Props {
-  engine: EnginePreset; cyls: CylinderGeom[]; induction: InductionConfig; view: ViewOptions; inspect: InspectOptions;
+  engine: EnginePreset; cyls: CylinderGeom[]; induction: InductionConfig; view: ViewOptions; inspect: InspectOptions; starter: StarterKind;
   activeCyl: number; camera: { preset: CameraPreset; nonce: number };
   onPickCylinder(i: number): void;
 }
 
-export default function EngineViewport3D({ engine, cyls, induction, view, inspect, activeCyl, camera, onPickCylinder }: Props) {
+export default function EngineViewport3D({ engine, cyls, induction, view, inspect, starter, activeCyl, camera, onPickCylinder }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const ctx = useRef<{
@@ -136,7 +137,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     const explode = createExplodedView(mount), clip = createClipPlane(mount, renderer, [explode.materials[0]], [explode.materials[1]]);
     ctx.current = { renderer, scene, cam, controls, explode, clip, mount, fx, stage, flames: [], soot: [], vapor: [] };
     const mnt = newMount();
-    let wispT = 0;
+    let wispT = 0, hazeT = 0;
 
     // scene in linear HDR with 4× MSAA → bloom on what glows → tone mapping. Without bloom the scene goes straight to the canvas.
     const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
@@ -200,10 +201,10 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
             c.vapor = th.tips.flatMap(() => Array.from({ length: WISPS }, () => new THREE.Sprite(new THREE.SpriteMaterial({ map: wispTex, color: 0x9aa3ad, depthWrite: false, transparent: true }))));
             c.flames = th.tips.map(() => new THREE.Sprite(flameMat));
             c.soot = th.tips.map(() => new THREE.Sprite(sootMat));
-            c.fx.add(...c.flames, ...c.soot, ...c.vapor);
+            if (th.tips.length) c.fx.add(...c.flames, ...c.soot, ...c.vapor);
           }
           const big = Math.max(c.rig.size.x, c.rig.size.y, c.rig.size.z);
-          if (!s.paused) wispT += dt * Math.max(0.05, s.timeScale);
+          if (!s.paused) { wispT += dt * Math.max(0.05, s.timeScale); hazeT += dt * Math.max(0.05, s.timeScale) * (0.5 + 1.3 * s.throttle) * (1 + 0.6 * Math.sin(wispT * 9)); }
           for (let i = 0; i < th.tips.length; i++) {
             th.tips[i].getWorldPosition(tmpV);
             const f = c.flames[i], sm = c.soot[i];
@@ -214,13 +215,15 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
             sm.scale.setScalar(big * 0.22 * s.soot);
             sm.material.opacity = 0.8 * s.soot;
             // condensation: wisps leave the pipe with the exhaust, then slow down, rise, spread and thin out
-            const out = Math.sign(tmpV.x) || 1, steam = L.view.piping && s.vapor > 0.02;
+            const out = Math.sign(tmpV.x) || 1, haze = L.engine.glow && s.rpm > 300 ? (s.running ? 0.45 + 0.75 * s.throttle : 0.3) : 0, mist = Math.max(s.vapor, haze), steam = L.view.piping && mist > 0.02;
             for (let j = 0; j < WISPS; j++) {
               const p = c.vapor[i * WISPS + j]; p.visible = steam; if (!steam) continue;
-              const a = (wispT * 0.42 + j / WISPS + i * 0.13) % 1, sway = Math.sin(j * 2.6 + wispT * 0.9) * 0.05 * a;
+              p.material.color.set(haze ? 0xb4cbf5 : 0x9aa3ad);
+              // nitro and castor oil never burn clean: blue-white puffs that leave faster the wider the carb is open
+              const a = (haze ? hazeT + j / WISPS : wispT * 0.42 + j / WISPS + i * 0.13) % 1, sway = Math.sin(j * 2.6 + wispT * 0.9) * 0.05 * a;
               p.position.set(tmpV.x + big * (out * 0.16 * Math.sqrt(a) + sway), tmpV.y + big * 0.34 * a * a + big * 0.02 * a, tmpV.z + big * (0.08 * a + sway * 0.6));
               p.scale.setScalar(big * (0.05 + 0.26 * a));
-              p.material.opacity = 0.42 * s.vapor * Math.min(1, a * 8) * (1 - a) ** 1.6; p.material.rotation = j + a;
+              p.material.opacity = 0.42 * mist * Math.min(1, a * 8) * (1 - a) ** 1.6; p.material.rotation = j + a;
             }
           }
         }
@@ -257,14 +260,14 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     if (!partsReady || !c) return;
     c.explode.bind(null); c.clip.bind(null);
     if (c.rig) { c.mount.remove(c.rig.root); c.stage.remove(c.rig.stand.group); c.rig.dispose(); }
-    c.rig = engine.electric ? buildMotor3D(engine) : engine.rotary ? buildRotary3D(engine, induction) : buildEngine3D(engine, cyls, induction);
+    c.rig = engine.jet ? buildTurbofan3D(engine) : engine.electric ? buildMotor3D(engine) : engine.rotary ? buildRotary3D(engine, induction) : buildEngine3D(engine, cyls, induction, starter);
     c.mount.add(c.rig.root); c.stage.add(c.rig.stand.group);
     for (const m of c.rig.thermal?.hot ?? []) glow(m);
     c.rig.setView(view);
     c.rig.setActive(activeCyl);
     c.explode.bind(c.rig.root, c.rig.stand.group); c.clip.bind(c.rig.root, c.rig.size, c.rig.centre);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, cyls, induction, partsReady]);
+  }, [engine, cyls, induction, starter, partsReady]);
 
   useEffect(() => { ctx.current?.renderer.domElement.setAttribute('aria-label', `3D model of the ${engine.name}`); }, [engine]);
   useEffect(() => { ctx.current?.rig?.setView(view); }, [view]);
@@ -287,6 +290,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
         pos.copy(target).add(new THREE.Vector3(d * 0.32, d * 0.12, d * 0.38));
         break;
       }
+      case 'starter': { const v = c.rig.starterView?.(); if (v) { target.copy(v.target); pos.copy(v.pos); } else from(0.75, 0.5, 0.85); break; }
       case 'cam': { const v = c.rig.camView?.(activeCyl); if (v) { target.copy(v.target); pos.copy(v.pos); break; } }
       // falls through: engines without camshafts use the iso view
       default: from(0.75, 0.5, 0.85);

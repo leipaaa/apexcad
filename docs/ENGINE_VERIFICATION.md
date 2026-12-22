@@ -141,3 +141,13 @@ Put them in `references/<engine-id>/`. Until then these parts follow the engine'
 - **From `simple-icons`:** Audi, BMW, Bugatti, Chevrolet, Ferrari, Ford, Honda, Lamborghini, Mazda, Nissan, Porsche, Subaru, Tesla, Toyota, Yamaha.
 - **Drawn for the app, not the real logos:** Harley-Davidson, Dodge, Cummins, Cosworth.
 - **GMA:** no preset uses a GMA engine, so there is no badge.
+
+## 7. The three engines that are not from a car or motorcycle
+
+| Engine | Checked | Taken from the brief, or estimated |
+|---|---|---|
+| Rolls-Royce Trent XWB-84 / -97 | Take-off and continuous thrust, 100 % shaft speeds and limits, TGT limits, dry weight ([EASA TCDS E.111](https://www.easa.europa.eu/sites/default/files/dfu/EASA%20E111%20TCDS%20issue%2012_Trent%20XWB.pdf)); fan size, stages, bypass and pressure ratio ([Wikipedia](https://en.wikipedia.org/wiki/Rolls-Royce_Trent_XWB)) | Light-off at 25 %, igniters at 30 % and valve shut at 50 % N3 come from the brief; no public source confirms them. Idle speeds, the start time (shortened) and the inner proportions of the 3D model are estimates |
+| Stihl MS 500i | 79.2 cc, 5.0 kW, idle 3,000 rpm, 7-tooth 3/8" sprocket ([Stihl manual](https://www.manualslib.com/manual/3235209/Stihl-Ms-500i.html?page=61)) | Bore × stroke 52 × 37.3 mm and rod length. The US manual allows 13,700 rpm at most, the brief says about 14,000 |
+| O.S. Speed B2104 | Bore × stroke, 3.49 cc, power and rev range, T-2100 / TB03 pipe ([Red RC](https://www.redrc.net/2021/08/o-s-speed-b2104-buggy-engine/), [E1RC](https://e1rc.com/gb/motores/4960-motor-os-speed-b2104.html)) | Rod length, port timing. The tuned pipe is drawn about a third shorter than the real one |
+
+**Starters:** every piston and rotary engine carries one generic geared starter, placed where that engine's castings and pipes leave room, not where the maker put it. The YZ250 really has a kick-starter only.
