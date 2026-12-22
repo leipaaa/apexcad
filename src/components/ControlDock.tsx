@@ -113,11 +113,11 @@ export default function ControlDock(p: Props) {
           {toggle('wiring', 'Wiring and hoses')}
           {toggle('stand', 'Stand and floor')}
           {toggle('bloom', 'Bloom')}
+          <label className="field">
+            <span>Block opacity <output className="num">{Math.round((p.view.mode === 'solid' ? 1 : p.view.block) * 100)}%</output></span>
+            <input type="range" min={0} max={1} step={0.01} value={p.view.mode === 'solid' ? 1 : p.view.block} onChange={ev => p.setView({ ...p.view, mode: 'xray', block: +ev.target.value })} />
+          </label>
         </div>
-        <label className="field">
-          <span>Block opacity <output className="num">{Math.round((p.view.mode === 'solid' ? 1 : p.view.block) * 100)}%</output></span>
-          <input type="range" min={0} max={1} step={0.01} value={p.view.mode === 'solid' ? 1 : p.view.block} onChange={ev => p.setView({ ...p.view, mode: 'xray', block: +ev.target.value })} />
-        </label>
       </section>
 
       <Tuning {...p} />

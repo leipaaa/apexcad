@@ -374,7 +374,7 @@ function drawValvetrain(g: CanvasRenderingContext2D, e: EnginePreset, q: Kin, m:
 
 /** 720° valve-timing ring: one revolution of the dial = one full 4-stroke cycle. 0° (top) = firing TDC. */
 function drawTimingRing(g: CanvasRenderingContext2D, x0: number, y0: number, w: number, h: number, phi: number, cam: { in: { open: number; close: number }; ex: { open: number; close: number }; hi: boolean } | null, spark: number | null) {
-  const cx = x0 + w / 2, cy = y0 + h / 2, R = Math.min(w, h) / 2 - 26;
+  const cx = x0 + w / 2, cy = y0 + h / 2, R = Math.min(w / 2 - 34, h / 2 - 26); // the BDC labels sit beside the ring
   if (R < 12) return; // panel squeezed too small to draw a legible ring
   const ang = (d: number) => (d / 720) * Math.PI * 2 - Math.PI / 2;
   const strokes = ['power', 'exhaust', 'intake', 'compression'] as const;
@@ -395,7 +395,7 @@ function drawTimingRing(g: CanvasRenderingContext2D, x0: number, y0: number, w: 
     arc(cam.ex, R * 1.08, cam.hi ? '#EF4444' : '#A8A29E');
   }
   g.strokeStyle = '#262626'; g.lineWidth = 1; g.beginPath(); g.arc(cx, cy, R * 0.92, 0, Math.PI * 2); g.stroke();
-  g.fillStyle = '#A8A29E'; g.font = `11px ${SANS}`;
+  g.fillStyle = '#A8A29E'; g.font = `11px ${SANS}`; g.textAlign = 'center';
   for (const [d, t] of [[0, 'TDC fire'], [180, 'BDC'], [360, 'TDC'], [540, 'BDC']] as const) {
     const a = ang(d); g.fillText(t, cx + Math.cos(a) * (R + 17), cy + Math.sin(a) * (R + 17) + 3);
   }

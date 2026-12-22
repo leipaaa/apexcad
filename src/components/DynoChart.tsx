@@ -79,7 +79,7 @@ export default function DynoChart({ engine: e, induction, cam, rival }: Props) {
   return (
     <div className="panel-body">
       <div className="fo-head">
-        <span className="legend"><span><i style={{ background: '#F2F2F0' }} />Power, hp (right)</span><span><i style={{ background: '#F59E0B' }} />Torque, Nm (left)</span>{isTurbo(induction.kind) || induction.kind !== 'NA' ? <span><i style={{ background: '#E879F9' }} />Boost</span> : null}</span>
+        <span className="legend"><span><i style={{ background: '#F2F2F0' }} />Power, hp<span className="w"> (right)</span></span><span><i style={{ background: '#F59E0B' }} />Torque, Nm<span className="w"> (left)</span></span>{isTurbo(induction.kind) || induction.kind !== 'NA' ? <span><i style={{ background: '#E879F9' }} />Boost</span> : null}</span>
         <span className="muted">Peak <b className="num strong">{cur.maxHp.toFixed(0)} hp</b> · <b className="num strong">{cur.maxNm.toFixed(0)} Nm</b>{Math.abs(cur.maxHp - stock.maxHp) > 1 && <span className={cur.maxHp > stock.maxHp ? 'gain' : 'loss'}> {cur.maxHp > stock.maxHp ? '+' : '−'}{Math.abs(cur.maxHp - stock.maxHp).toFixed(0)} hp vs stock</span>}</span>
       </div>
       <canvas ref={ref} className="fill" />

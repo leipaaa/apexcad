@@ -296,8 +296,8 @@ export default function App() {
               <div className="panel cut">
                 <div className="panel-h"><h2>Cylinder {activeCyl + 1} cutaway</h2><span>synced to the crank</span>
                   <div className="panel-tools">
-                    <button className={`btn ${stress ? 'on' : ''}`} aria-pressed={stress} onClick={() => setStress(!stress)} title="Show the forces on the piston and rod">Stress vectors</button>
-                    {e.cam && <><button className={`btn ${headZoom ? 'on' : ''}`} aria-pressed={headZoom} onClick={() => setHeadZoom(!headZoom)}>Zoom to valves</button>
+                    <button className={`btn ${stress ? 'on' : ''}`} aria-pressed={stress} onClick={() => setStress(!stress)} title="Show the forces on the piston and rod">Stress<span className="w"> vectors</span></button>
+                    {e.cam && <><button className={`btn ${headZoom ? 'on' : ''}`} aria-pressed={headZoom} onClick={() => setHeadZoom(!headZoom)}>Zoom<span className="w"> to valves</span></button>
                     {!showLab && <button className="btn" onClick={() => setLab(true)}>Valve timing</button>}</>}
                   </div>
                 </div>
