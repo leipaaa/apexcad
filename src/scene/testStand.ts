@@ -67,8 +67,11 @@ export function buildTestStand({ engine, box, u, points, hoop }: StandSpec): Tes
       const x = edge + side * off * u; let cost = off * 2; const here: typeof legs = [];
       for (const p of ps) {
         let b = Infinity, bz = p.z;
+        // the points this upright can touch, picked out once for all its positions: a big engine has a few hundred thousand
+        const near: number[] = [];
+        for (let i = 0; i < cloud.length; i += 3) if (Math.abs(cloud[i] - x) < 0.17 * u && cloud[i + 1] < p.y + 0.12 * u) near.push(cloud[i + 2]);
         for (const dz of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8]) {
-          const z = p.z + dz * u, n = hits((a, y, c) => y < p.y + 0.12 * u && Math.abs(a - x) < 0.17 * u && Math.abs(c - z) < 0.2 * u);
+          const z = p.z + dz * u, n = near.reduce((k, c) => k + +(Math.abs(c - z) < 0.2 * u), 0);
           const k = Math.abs(dz) + (n ? 10 + Math.min(40, n) : 0);
           if (k < b) { b = k; bz = z; }
         }
