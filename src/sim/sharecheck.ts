@@ -3,7 +3,7 @@ import type { Tune } from '../types/engine.ts';
 import { ENGINES } from '../data/engines.ts';
 import { compareFigures } from './compare.ts';
 import { PROFILES, defaultTune } from './drivetrain.ts';
-import { decodeBuild, encodeBuild, type Build } from './shareBuild.ts';
+import { decodeBuild, encodeBuild, pack, type Build } from './shareBuild.ts';
 
 let fails = 0;
 const check = (ok: boolean, msg: string) => { if (!ok) { fails++; console.error('FAIL', msg); } };
@@ -13,8 +13,7 @@ const same = (b: Build, what: string) => {
   const hash = encodeBuild(b), d = decodeBuild(hash);
   check(!!d && d.engine === b.engine && JSON.stringify([d.induction, d.tune]) === JSON.stringify([b.induction, b.tune]), `${what} round trip: ${hash}`);
   check(!!d && encodeBuild(d) === hash, `${what} encodes the same again`);
-  const enc = decodeBuild('#build=' + encodeURIComponent(hash.slice(7)).replace(/~/g, '%7E'));
-  check(!!enc && encodeBuild(enc) === hash, `${what} survives a percent-encoded link`);
+  check(/^#[a-zA-Z0-9-]{1,128}$/.test(hash), `${what} link is a plain name of up to 128 characters, all that claude.ai passes on: ${hash.length - 1} ${hash}`);
 };
 for (const e of ALL) {
   const stock: Build = { engine: e, induction: { kind: e.stockInduction, boostBar: e.stockBoostBar }, tune: defaultTune(e) }, what = `${e.id} ${e.eraLabel ?? ''}`;
@@ -26,17 +25,20 @@ for (const e of ALL) {
   };
   same({ engine: e, induction: { kind: 'twin-screw-sc', boostBar: 1.35 }, tune: { ...tune, box: 'superbike' } }, `${what} modified`);
   const custom = stock.tune.custom;
-  same({ ...stock, tune: { ...tune, box: 'custom', custom: { ...custom, final: 5.123, ratios: custom.ratios.map(r => +(r * 0.9).toFixed(4)) } } }, `${what} custom ratios`);
+  same({ ...stock, tune: { ...tune, box: 'custom', custom: { ...custom, final: 5.123, ratios: custom.ratios.map(r => +(r * 0.9).toFixed(3)) } } }, `${what} custom ratios`);
+  // the longest link the controls can produce
+  same({ engine: e, induction: { kind: 'centrifugal-sc', boostBar: 1.35 }, tune: { ...tune, fuel: e.diesel ? 'diesel' : 'premium', timing: -12, cam: e.cam ? { inPhase: -25, exPhase: -25, inDur: -30, exDur: -30, lift: 1.13 } : tune.cam,
+    box: 'custom', custom: { ...custom, final: 14.999, ratios: custom.ratios.map((_, i) => +(14.999 - i).toFixed(3)) } } }, `${what} longest`);
   same({ ...stock, tune: { ...tune, box: 'custom', custom: { ...PROFILES.gt, label: 'Custom', ratios: [...PROFILES.gt.ratios] } } }, `${what} custom from GT`);
 }
 
 const f = '1~k20c1~0~turbo~1.6~premium~0.8~0~0,0,0,0,1~0000~factory'.split('~');
-const link = (patch: Record<number, string> = {}, extra: string[] = []) => '#build=' + [...f.map((v, i) => patch[i] ?? v), ...extra].join('~');
+const link = (patch: Record<number, string> = {}, extra: string[] = []) => pack([...f.map((v, i) => patch[i] ?? v), ...extra].join('~'));
 check(!!decodeBuild(link()), 'reference link decodes');
-const custom = (base: string, final: string, ratios: string) => link({ 10: 'custom' }, [base, final, ratios]);
-check(!!decodeBuild(custom('gt', '3.4', '3,2,1.5,1,0.8,0.6')), 'reference custom link decodes');
+const custom = (base: string, gears: string) => link({ 10: 'custom' }, [base, gears]), good = '2mg2bc1jk15o0rs0m80go';   // base 2 = GT; 3.4, then 3 2 1.5 1 0.8 0.6
+check(decodeBuild(custom('2', good))?.tune.custom.ratios.join() === '3,2,1.5,1,0.8,0.6', 'reference custom link decodes');
 const hostile: string[] = [
-  '', '#', '#build=', '#build=1', '#other=1', link().slice(1), '#build=%', '#build=%E0%A4%A', '#build={"__proto__":{"x":1}}', link() + '~', link() + '~extra', link() + 'x'.repeat(500),
+  '', '#', '#build-', '#build-1', '#other-1', link().slice(1), '#build-%', '#build-%E0%A4%A', '#build-{"__proto__":{"x":1}}', link() + '-', link() + '-extra', link() + '~', link() + 'x'.repeat(500),
   ...['', '0', '2', '1.0'].map(v => link({ 0: v })),
   ...['', 'nope', '__proto__', 'constructor', 'K20C1'].map(v => link({ 1: v })),
   ...['', '1', '-1', '9', '0.5', 'length', '__proto__'].map(v => link({ 2: v })),
@@ -46,15 +48,14 @@ const hostile: string[] = [
   ...['', '0,0,0,0', '0,0,0,0,1,1', '0,0,0,0,', 'a,0,0,0,1', '0,0,NaN,0,1'].map(v => link({ 8: v })),
   ...['', '000', '00000', '3000', '0200', '0020', '0003', 'abcd', '-000'].map(v => link({ 9: v })),
   ...['', 'ev', '__proto__', 'constructor', 'custom'].map(v => link({ 10: v })),
-  custom('__proto__', '3.4', '3,2,1.5,1,0.8,0.6'), custom('mower', '3.4', '3,2,1.5,1,0.8,0.6'), custom('gt', 'NaN', '3,2,1.5,1,0.8,0.6'),
-  custom('gt', '3.4', '3,2,1'), custom('gt', '3.4', ''), custom('gt', '3.4', '3,2,1.5,1,0.8,x'), custom('gt', '3.4', Array(60).fill('1').join(',')),
-  '#build=1~tesla3d7~0~turbo~1~premium~0.88~0~0,0,0,0,1~0000~ev', '#build=1~tesla3d7~0~NA~0~premium~0.88~0~0,0,0,0,1~0000~gt', '#build=1~cummins67~0~turbo~2.3~premium~1~0~0,0,0,0,1~0000~factory',
+  ...['', '5', '-1', 'gt', '__proto__'].map(v => custom(v, good)), ...['', good.slice(3), good + '0rs', good.slice(1), good.slice(1) + '-', good.slice(1) + '.', good.slice(1) + 'Z', '0'.repeat(180)].map(v => custom('2', v)),
+  ...['1~tesla3d7~0~turbo~1~premium~0.88~0~0,0,0,0,1~0000~ev', '1~tesla3d7~0~NA~0~premium~0.88~0~0,0,0,0,1~0000~gt', '1~cummins67~0~turbo~2.3~premium~1~0~0,0,0,0,1~0000~factory'].map(pack),
 ];
 for (const h of hostile) check(decodeBuild(h) === null, `should refuse ${h.slice(0, 90)}`);
 check(({} as Record<string, unknown>).x === undefined, 'object prototype untouched');
 const wild = decodeBuild(link({ 4: '999', 6: '-5', 7: '500', 8: '-99,99,99,-99,50' }));
 check(!!wild && wild.induction.boostBar === 2.5 && wild.tune.lambda === 0.72 && wild.tune.timing === 12 && JSON.stringify(wild.tune.cam) === '{"inPhase":-25,"exPhase":25,"inDur":30,"exDur":-30,"lift":1.25}', 'out-of-range numbers are clamped');
-const wildBox = decodeBuild(custom('gt', '0', '999,0,1,1,1,1'))?.tune.custom;
+const wildBox = decodeBuild(custom('2', '000zzz0000rs0rs0rs0rs'))?.tune.custom;
 check(!!wildBox && wildBox.final === 0.5 && wildBox.ratios[0] === 15 && wildBox.ratios[1] === 0.3 && wildBox.kg === PROFILES.gt.kg, 'custom ratios are clamped and the car comes from the profile');
 
 for (const e of ALL) {

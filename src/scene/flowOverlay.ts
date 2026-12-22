@@ -106,14 +106,25 @@ export function planMotor(units: { x: number; stackMm: number; jacketR: number; 
  */
 export function createFlowOverlay(host: THREE.Object3D, plan: FlowPlan, e: EnginePreset, unit: number) {
   type Points = THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
-  const streams: { fluid: 'oil' | 'coolant'; flow: ReturnType<typeof buildFluids>; mat: THREE.PointsMaterial; size: number }[] = [];
+  const streams: { fluid: 'oil' | 'coolant'; flow: ReturnType<typeof buildFluids>; mat: THREE.PointsMaterial; size: number; by?: THREE.Object3D }[] = [];
   const length = (r: FluidPath) => r.pts.reduce((a, p, i) => a + (i ? p.distanceTo(r.pts[i - 1]) : 0), 0);
   const sound = plan.routes.filter(r => length(r) > 0.3 * unit);                       // also drops empty and NaN routes
-  for (const fluid of ['coolant', 'oil'] as const) for (const parent of new Set(sound.filter(r => r.fluid === fluid).map(r => r.parent ?? host))) {
-    const flow = buildFluids(sound.filter(r => r.fluid === fluid && (r.parent ?? host) === parent), unit, e.idle, e.redline, Math.abs(host.scale.x));
+  // where a moving part's circuit meets the engine's, a run of dots keeps the two joined when the exploded view parts them
+  const ends = (r: FluidPath) => [r.pts[0], r.pts[r.pts.length - 1]], links: FluidPath[] = [];
+  for (const r of sound) if (r.parent) for (const [k, p] of ends(r).entries()) {
+    const meets = (q: FluidPath) => q.fluid === r.fluid && ends(q).some(x => x.distanceTo(p) < 1);
+    if (sound.some(q => !q.parent && meets(q)) && !links.some(l => l.link!.by === r.parent && meets(l))) links.push({ fluid: r.fluid, pts: [p, p], link: { by: r.parent, back: k === 1, len: 2.5 * unit } });
+  }
+  const sets: { parent: THREE.Object3D; by?: THREE.Object3D; fluid: 'oil' | 'coolant'; routes: FluidPath[] }[] = [];
+  for (const r of [...sound, ...links]) {
+    const parent = r.parent ?? host, by = r.link?.by, s = sets.find(x => x.fluid === r.fluid && x.parent === parent && x.by === by);
+    if (s) s.routes.push(r); else sets.push({ parent, by, fluid: r.fluid, routes: [r] });
+  }
+  for (const { parent, by, fluid, routes } of sets) {
+    const flow = buildFluids(routes, unit, e.idle, e.redline, Math.abs(host.scale.x));
     const mat = (flow.group.children[0] as Points).material;
     if (fluid === 'coolant') tagClip(flow.group, 'casting');                            // the jackets go with the castings they run in
-    flow.group.visible = false; parent.add(flow.group); streams.push({ fluid, flow, mat, size: mat.size });
+    flow.group.visible = false; parent.add(flow.group); streams.push({ fluid, flow, mat, size: mat.size, by });
   }
   const outline = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.6 }), radiators = new THREE.Group();
   if (streams.some(s => s.fluid === 'coolant')) for (const c of plan.coolers) {
@@ -134,7 +145,7 @@ export function createFlowOverlay(host: THREE.Object3D, plan: FlowPlan, e: Engin
     const warm = THREE.MathUtils.smoothstep(Number.isFinite(s.coolantC) ? s.coolantC : 20, 78, 96);
     outline.color.lerpColors(COOL, WARM, warm); radiators.visible = o.coolantFlow;
     for (const x of streams) {
-      x.flow.group.visible = x.fluid === 'oil' ? o.oilFlow : o.coolantFlow;
+      x.flow.group.visible = (x.fluid === 'oil' ? o.oilFlow : o.coolantFlow) && (!x.by || x.by.position.lengthSq() > 1);
       if (!x.flow.group.visible) continue;
       x.flow.update(rpm, h);
       if (x.fluid === 'coolant') x.mat.color.copy(outline.color);

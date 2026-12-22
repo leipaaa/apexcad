@@ -10,7 +10,7 @@ import { tagExplode } from './explodedView';
 import { createFlowOverlay, planMotor } from './flowOverlay';
 import { MM } from './buildEngine3D';
 import { castOpacity } from './materials';
-import { meshPhase, ringGearShape, slab, toothedShape, twoStage } from './shapes';
+import { meshPhase, ringGearShape, slab, toothedShape, twoStage, freeTree } from './shapes';
 
 const Ro = 110, Rb = 72, Rr = 71;                                       // stator outside / bore, rotor radius, mm
 const SUN = 40, RING = 80, PLANET = 14;                                 // double-pinion set: ring = 2 × sun
@@ -268,7 +268,7 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
     update, inspect: overlay.update, setView, setActive: () => {},
     dispose: () => {
       overlay.dispose();
-      root.traverse(o2 => { const mesh = o2 as THREE.Mesh; if (mesh.geometry) mesh.geometry.dispose(); });
+      freeTree(root);
       for (const mt of own) mt.dispose();
     },
   };

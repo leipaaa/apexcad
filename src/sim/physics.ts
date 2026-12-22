@@ -12,16 +12,19 @@ export const newSimState = (e: EnginePreset): SimState => ({
   theta: 0, rpm: e.idle, throttle: 0, running: true, timeScale: 1, paused: false, boostBar: 0, limiter: false,
   vtec: false, torqueNm: 0, powerHp: 0, activeCyl: 0, lastFired: 0, coolantC: e.electric ? 45 : 82, egtC: e.electric ? 40 : 450, bovEvent: 0, prevThrottle: 0,
   gear: e.electric?.gears ? 1 : 0, speedMs: 0, exc: 0, evLock: e.electric?.gears ? 0 : 1, shiftT: 0, shiftPop: 0, clutchT: 0, brake: false, launch: false, sprintT: -1, t100: 0, t200: 0,
-  lambda: 1, knock: 0, knockMargin: 1, fuelGs: 0, fuelLh: 0, duty: 0, sparkBtdc: 10, headerC: 300, chargeC: 30, flame: 0, soot: 0,
+  lambda: 1, knock: 0, knockMargin: 1, fuelGs: 0, fuelLh: 0, duty: 0, sparkBtdc: 10, headerC: e.electric ? 40 : 300, chargeC: 30, flame: 0, soot: 0,
   cams: e.cam && camSet(e, STOCK_LAB), vvtIn: 0, vvtEx: 0, inAdv: 0, exAdv: 0, pins: [], clearIn: 9, clearEx: 9,
 });
 
 const tuneCache = new WeakMap<EnginePreset, Tune>();
 const factory = (e: EnginePreset) => { let t = tuneCache.get(e); if (!t) { t = defaultTune(e); tuneCache.set(e, t); } return t; };
 
+/** Fuel cut: the redline, or just past the power peak where an engine makes its rated power right at the redline. */
+export const fuelCut = (e: EnginePreset) => Math.max(e.redline, e.peakHpRpm * 1.01);
+
 /**
  * One physics step, three test modes:
- *  free – engine on the stand: friction + pumping (∝ rpm²) and the crank inertia are the only load;
+ *  free – engine on the stand: friction + pumping and the crank inertia are the only load;
  *  dyno – an absorber brake holds the set rpm, so the throttle maps straight to brake torque;
  *  road – a level road through the gearbox: the car's mass, rolling resistance and drag reflected onto the crank.
  * Throttle opens the torque curve, an idle governor holds idle, fuel cut at redline makes the limiter bounce.
@@ -31,12 +34,13 @@ export function stepPhysics(s: SimState, e: EnginePreset, ind: InductionConfig, 
   if (e.electric) { stepMotor(s, e, dt, t); sprint(s, e, dt); return; }
   const inertia = 0.02 + e.displacementCc * 0.00006;                      // kg·m²
   const turbo = isTurbo(ind.kind);
-  if (t.mode !== 'road' && s.gear) { s.gear = 0; s.shiftT = 0; }
   const gbAny = t.mode === 'road' ? gearboxOf(e, t) : null;
+  if (!gbAny) { s.gear = 0; s.shiftT = 0; s.clutchT = 0; s.speedMs = 0; s.sprintT = -1; }   // out of the car
+  else if (s.gear > gbAny.ratios.length) s.gear = gbAny.ratios.length;                       // swapped to a box with fewer gears
   if (t.mode === 'road' && t.autoShift) autoShift(s, e, t);
   // 2-step: launch armed, braked at standstill in 1st → clutch held out, rpm pinned by cyclic ignition cut
   s.launch = !!gbAny && t.launchOn && s.brake && s.gear === 1 && s.speedMs < 0.5 && s.throttle > 0.3;
-  const effThrottle = s.shiftT > 0 ? 0 : Math.max(s.throttle, s.running ? idleGovernor(s, e) : 0);
+  const effThrottle = s.shiftT > 0 ? 0 : Math.max(s.throttle, s.running ? idleGovernor(s, e, ind, t) : 0);
 
   // live boost: turbos lag (spool), superchargers follow rpm instantly
   const target = boostAt(e, ind, s.rpm) * effThrottle ** 1.5 * (s.launch ? 0.85 : 1);
@@ -46,15 +50,14 @@ export function stepPhysics(s: SimState, e: EnginePreset, ind: InductionConfig, 
   if (turbo && s.prevThrottle > 0.4 && s.throttle < 0.15 && s.boostBar > 0.3) s.bovEvent++;
   s.prevThrottle = s.throttle;
 
-  const limit = s.launch ? t.launchRpm : e.redline;
+  const limit = s.launch ? t.launchRpm : fuelCut(e);
   s.limiter = s.rpm >= limit || (s.limiter && s.rpm > limit - 120);
   const fuel = s.running && !s.limiter ? 1 : 0;
   const ecu = ecuStep(s, e, t, effThrottle, ind.boostBar);
   const full = torqueWith(e, ind, s.rpm, s.boostBar, t.cam) * ecu.mult;
   const nm = fuel * full * (0.04 + 0.96 * effThrottle);
-  const r = s.rpm / e.redline;
-  // mechanical friction ∝ rpm², pumping loss grows as the throttle closes (so pedal position maps to an rpm)
-  const fric = e.peakNm * (0.03 + 0.11 * r * r + 0.5 * (1 - effThrottle) * r) * (s.rpm > 1 ? 1 : 0);
+  // the published curve is measured at the flywheel, so a full-throttle engine has already paid for its friction
+  const fric = losses(e, s.rpm) * (1 - fuel * effThrottle);
   const omega = (s.rpm * 2 * Math.PI) / 60;
   const gb = s.gear > 0 ? gbAny : null;
   const road = (g: Gearbox, v: number) => v > 0.05 ? g.kg * 9.81 * (g.crr ?? 0.012) + 0.5 * 1.225 * g.cd * g.area * v * v : 0;
@@ -64,11 +67,9 @@ export function stepPhysics(s: SimState, e: EnginePreset, ind: InductionConfig, 
     const brake = s.brake ? 8 : 0;                                         // m/s² of service brake
     s.speedMs = Math.max(0, s.speedMs - (road(g, s.speedMs) / g.kg + brake) * dt);
   };
-  let brakeNm = 0;
   if (t.mode === 'dyno') {
-    // eddy-current absorber: stiff proportional hold on the set rpm (shortcut: ~150 rpm droop at full torque, no PID)
-    brakeNm = Math.max(0, (s.rpm - t.dynoRpm) * e.peakNm / 120);
-    free(brakeNm);
+    // eddy-current absorber: takes exactly what the engine makes at the set rpm, stiffly correcting any drift
+    free(Math.max(0, nm - fric + (s.rpm - t.dynoRpm) * e.peakNm / 120));
   } else if (!gb || s.clutchT > 0 || s.launch) {
     // neutral / clutch kick / 2-step: engine free, the car (if moving) coasts
     if (s.clutchT > 0) s.clutchT -= dt;
@@ -78,7 +79,8 @@ export function stepPhysics(s: SimState, e: EnginePreset, ind: InductionConfig, 
     const eta = gb.eta ?? 0.9, G = gb.ratios[s.gear - 1] * gb.final, rw = gb.tyreM;
     const rpmW = wheelRpm(gb, s.gear, s.speedMs);
     const brakeF = s.brake ? gb.kg * 8 : 0;
-    const carDv = (wheelNm: number) => ((wheelNm / rw - road(gb, s.speedMs) - brakeF * Math.sign(s.speedMs)) / gb.kg) * dt;
+    const grip = gb.kg * (gb.grip ?? 7.5);                                 // N the driven tyres can put down
+    const carDv = (wheelNm: number) => ((Math.min(grip, wheelNm / rw) - road(gb, s.speedMs) - brakeF * Math.sign(s.speedMs)) / gb.kg) * dt;
     const lockRpm = Math.max(e.idle * 0.95, Math.min(1100, e.idle * 1.4));
     if (s.shiftT > 0) {
       // clutch out: no spark, the synchro (and a rev-matching blip on downshifts) swings the engine to the new gear's rpm
@@ -88,7 +90,7 @@ export function stepPhysics(s: SimState, e: EnginePreset, ind: InductionConfig, 
     } else if (rpmW >= lockRpm && Math.abs(s.rpm - rpmW) < 400 && !s.brake) {
       // clutch locked: engine and car are one inertia; the road load reaches the crank through the gear and driveline losses
       const J = inertia + (gb.kg * rw * rw) / (G * G * eta);
-      const w = Math.max(0, omega + ((nm - fric - (road(gb, s.speedMs) * rw) / (G * eta)) / J) * dt);
+      const w = Math.max(0, omega + Math.min((nm - fric - (road(gb, s.speedMs) * rw) / (G * eta)) / J, ((grip / gb.kg) * G) / rw) * dt);
       s.rpm = (w * 60) / (2 * Math.PI);
       s.speedMs = (w / G) * rw;
     } else {
@@ -102,7 +104,7 @@ export function stepPhysics(s: SimState, e: EnginePreset, ind: InductionConfig, 
     }
   }
   if (!s.running && s.rpm < 60) s.rpm = 0;
-  s.torqueNm = t.mode === 'dyno' ? Math.min(nm, brakeNm + nm * 0.02) : nm;
+  s.torqueNm = nm;
   s.powerHp = hpFrom(s.torqueNm, s.rpm);
   if (t.mode === 'road') sprint(s, e, dt);
 
@@ -127,9 +129,14 @@ export function advance(s: SimState, cyls: CylinderGeom[], dTheta: number) {
   }
 }
 
-function idleGovernor(s: SimState, e: EnginePreset) {
-  const err = (e.idle - s.rpm) / e.idle;
-  return Math.max(0, Math.min(0.35, 0.07 + err * 0.9));
+/** Motoring torque with the throttle shut, Nm: mechanical friction ∝ rpm² plus pumping (so pedal position maps to an rpm). */
+const losses = (e: EnginePreset, rpm: number) => { const r = rpm / e.redline; return rpm > 1 ? e.peakNm * (0.03 + 0.11 * r * r + 0.5 * r) : 0; };
+
+/** Throttle opening that balances the losses at the idle speed, corrected for how far off it the engine is. */
+function idleGovernor(s: SimState, e: EnginePreset, ind: InductionConfig, t: Tune) {
+  const loss = losses(e, e.idle), full = torqueWith(e, ind, e.idle, s.boostBar, t.cam);
+  const hold = (loss - 0.04 * full) / (0.96 * full + loss);
+  return Math.max(0, Math.min(0.5, hold + ((e.idle - s.rpm) / e.idle) * 0.9));
 }
 
 /**
@@ -157,12 +164,13 @@ function stepMotor(s: SimState, e: EnginePreset, dt: number, t: Tune) {
     const wf = (s.speedMs / rw) * m.front.ratio, share = e.peakNm / (m.front.nm + m.rear.nm);
     const tr = Math.min(m.rear.nm * share, (m.rear.kw * 1000) / Math.max(1, w)), tf = Math.min(m.front.nm * share, (m.front.kw * 1000) / Math.max(1, wf));
     const k = Math.min(1, cap / Math.max(1, tr * w + tf * wf));
-    avail = (tr + tf) * k; wheel = (tr * G + tf * m.front.ratio) * k;
+    avail = Math.min(avail, cap / Math.max(1, w)); wheel = (tr * G + tf * m.front.ratio) * k;
   }
   s.limiter = rpm >= m.maxRpm - 30;
   const fade = loadReq < 0 ? Math.min(1, rpm / 1500) : 1;              // regen fades near standstill
   let k = loadReq * fade * (eesm ? Math.min(1, s.exc / Math.max(0.01, 0.45 + 0.55 * Math.abs(loadReq))) : 1);
   if (s.limiter && k > 0) k = 0;
+  const pedal = k;                                                     // the motors' own torque; the tyres only limit what it does to the car
   // the tyres cap what reaches the road (μ ≈ 1.25 on a warm launch)
   const grip = m.vehicleKg * 9.81 * 1.25 * rw, wheelNm = Math.min(grip, wheel * k);
   if (wheel * k > grip) k = grip / wheel;
@@ -171,7 +179,7 @@ function stepMotor(s: SimState, e: EnginePreset, dt: number, t: Tune) {
   s.speedMs = Math.max(0, v + ((wheelNm - road * rw) / G / J) * (rw / G) * dt);
   if (s.speedMs < 0.02 && k <= 0) s.speedMs = 0;
   s.rpm = ((s.speedMs / rw) * G * 60) / (2 * Math.PI);
-  s.torqueNm = avail * k;
+  s.torqueNm = avail * pedal;
   s.powerHp = m.front && m.rear ? (wheelNm * (s.speedMs / rw)) / 745.7 : hpFrom(s.torqueNm, s.rpm);
   s.boostBar = 0; s.vtec = false;
   // coolant ≈ stator temperature, egtC reused as inverter temperature

@@ -67,3 +67,13 @@ export function twoStage(ratio: number): [number, number, number, number] {
   }
   return best;
 }
+
+/** Free what a built engine holds on the GPU: geometries, every material still on a mesh (the grid brings its own) and instance buffers. */
+export function freeTree(root: THREE.Object3D) {
+  root.traverse(o => {
+    const m = o as THREE.Mesh;
+    m.geometry?.dispose();
+    for (const x of [m.material].flat()) x?.dispose();
+    if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
+  });
+}

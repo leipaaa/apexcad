@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import type { CylinderGeom, EnginePreset } from '../types/engine';
 import { PHASE_COLORS, cyclePhase, strokeOf } from '../sim/kinematics';
 import { FONT, SANS, useCanvas } from './useCanvas';
@@ -8,6 +8,7 @@ interface Props { engine: EnginePreset; cyls: CylinderGeom[]; activeCyl: number;
 /** Left: 720° firing dial (each cylinder's spark position, pointer = θ). Right: physical bank map coloured by stroke. */
 export default function FiringOrderPanel({ engine: e, cyls, activeCyl, onPick }: Props) {
   const hits = useRef<{ x: number; y: number; r: number; i: number }[]>([]);
+  const banks = useMemo(() => [...new Set(cyls.map(c => c.bankDeg))].sort((a, b) => a - b), [cyls]);
   const ref = useCanvas((g, w, h, s) => {
     hits.current.length = 0;
     const dialR = Math.min(h / 2 - 14, w * 0.2);
@@ -43,7 +44,6 @@ export default function FiringOrderPanel({ engine: e, cyls, activeCyl, onPick }:
 
     // bank map: rows along X, banks along Y (sorted by bank angle)
     const mx0 = cx + dialR + 30, mw = w - mx0 - 10;
-    const banks = [...new Set(cyls.map(c => c.bankDeg))].sort((a, b) => a - b);
     const rows = Math.max(...e.rowOf) + 1;
     const cell = Math.min(mw / (rows + 0.6), (h - 50) / Math.max(2, banks.length + 0.5), 34);
     const my0 = (h - banks.length * cell) / 2 + 6;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ExplodeFocus, InspectOptions } from '../types/inspect.ts';
+import { isCasting } from './clipPlane.ts';
 
 /** Which preset moves a part; 'full' moves all of them. */
 export type ExplodeCategory = Exclude<ExplodeFocus, 'full'>;
@@ -17,7 +18,7 @@ export function tagExplode(o: THREE.Object3D, category: ExplodeCategory, vector:
   ((o.userData.explode ??= []) as ExplodeTag[]).push({ category, vector, frame: opt.frame, leader: opt.leader ?? true });
 }
 
-interface Item { obj: THREE.Object3D; base: THREE.Vector3; travel: THREE.Vector3[]; anchor: THREE.Vector3; leader: boolean }
+interface Item { obj: THREE.Object3D; base: THREE.Vector3; travel: THREE.Vector3[]; anchor: THREE.Vector3; leader: boolean; casting: boolean; drawn: THREE.Material[] }
 
 const STIFF = 9;                                       // rad/s: critically damped, so parts settle in ~0.6 s without overshoot
 const LEADER_FROM = 0.05;
@@ -31,7 +32,8 @@ const finite = (v: THREE.Vector3) => Number.isFinite(v.x + v.y + v.z);
  */
 export function createExplodedView(host: THREE.Object3D) {
   const mat = new THREE.LineDashedMaterial({ color: 0x9fb4bd, dashSize: 0.05, gapSize: 0.035, transparent: true, opacity: 0, depthWrite: false });
-  const lines = new THREE.LineSegments(new THREE.BufferGeometry(), mat);
+  // two copies, so the section plane can cut the lines of the castings alone
+  const materials = [mat, mat.clone()], lines = new THREE.LineSegments(new THREE.BufferGeometry(), materials);
   lines.frustumCulled = false; lines.visible = false; lines.renderOrder = 4; host.add(lines);
   const amount = CATEGORIES.map(() => ({ x: 0, v: 0 }));   // kept across bind(), so a rebuilt engine appears already exploded
   let items: Item[] = [], leaders: Item[] = [], applied = false;
@@ -64,20 +66,29 @@ export function createExplodedView(host: THREE.Object3D) {
         const anchor = new THREE.Vector3();
         if (!box.isEmpty()) box.getCenter(anchor).applyMatrix4(inv).sub(o.position);
         if (!finite(anchor)) anchor.set(0, 0, 0);
-        items.push({ obj: o, base: o.position.clone(), travel, anchor, leader: tags.some(t => t.leader) });
+        const drawn = new Set<THREE.Material>();
+        o.traverse(q => { for (const m of [(q as THREE.Mesh).material].flat()) if (m) drawn.add(m); });
+        items.push({ obj: o, base: o.position.clone(), travel, anchor, leader: tags.some(t => t.leader), casting: isCasting(o), drawn: [...drawn] });
       });
     }
-    leaders = items.filter(it => it.leader);
+    leaders = items.filter(it => it.leader).sort((p, q) => +q.casting - +p.casting);
     lines.geometry.dispose();
     const geo = lines.geometry = new THREE.BufferGeometry();
     pos = new Float32Array(leaders.length * 6); dist = new Float32Array(leaders.length * 2);
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute('lineDistance', new THREE.BufferAttribute(dist, 1).setUsage(THREE.DynamicDrawUsage));
+    const cut = leaders.filter(it => it.casting).length * 2;
+    geo.addGroup(0, cut, 0); geo.addGroup(cut, leaders.length * 2 - cut, 1);
     geo.boundingSphere = new THREE.Sphere();           // only orders the draw; never measured from the moving points
     lines.visible = false;
   };
 
-  const shown = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p && p !== host; p = p.parent) if (!p.visible) return false; return true; };
+  // a hidden group, or castings faded out completely, take their leader with them
+  const shown = (it: Item) => {
+    for (let p: THREE.Object3D | null = it.obj; p && p !== host; p = p.parent) if (!p.visible) return false;
+    for (const m of it.drawn) if (m.visible) return true;
+    return false;
+  };
 
   const update = (o: Pick<InspectOptions, 'explode' | 'focus'>, dt: number) => {
     restore();
@@ -98,19 +109,19 @@ export function createExplodedView(host: THREE.Object3D) {
     }
     applied = true;
     if (!lines.visible) return;
-    mat.opacity = 0.55 * Math.min(1, (most - LEADER_FROM) / 0.1);
+    materials[0].opacity = materials[1].opacity = 0.55 * Math.min(1, (most - LEADER_FROM) / 0.1);
     host.updateWorldMatrix(true, true);
     toHost.copy(host.matrixWorld).invert();
     for (let i = 0; i < leaders.length; i++) {
       const it = leaders[i];
       M.multiplyMatrices(toHost, it.obj.parent!.matrixWorld);
       a.copy(it.base).add(it.anchor).applyMatrix4(M);
-      if (shown(it.obj)) b.copy(it.obj.position).add(it.anchor).applyMatrix4(M); else b.copy(a);
+      if (shown(it)) b.copy(it.obj.position).add(it.anchor).applyMatrix4(M); else b.copy(a);
       a.toArray(pos, i * 6); b.toArray(pos, i * 6 + 3); dist[i * 2 + 1] = a.distanceTo(b);
     }
     lines.geometry.attributes.position.needsUpdate = true; lines.geometry.attributes.lineDistance.needsUpdate = true;
   };
 
-  const dispose = () => { bind(null); host.remove(lines); lines.geometry.dispose(); mat.dispose(); };
-  return { bind, restore, update, dispose, material: mat };
+  const dispose = () => { bind(null); host.remove(lines); lines.geometry.dispose(); for (const m of materials) m.dispose(); };
+  return { bind, restore, update, dispose, materials };
 }

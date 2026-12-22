@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { PHASE_COLORS, type Stroke } from '../sim/kinematics';
+
+/** The stroke colours parsed once: setting a colour from a string allocates, and these are used every frame. */
+export const STROKE_COLOR = Object.fromEntries(Object.entries(PHASE_COLORS).map(([k, c]) => [k, new THREE.Color(c)])) as Record<Stroke, THREE.Color>;
 
 /** Dark-CAD material set. One instance per engine build so view modes can toggle opacity/wireframe in place. */
 export function createMaterials() {

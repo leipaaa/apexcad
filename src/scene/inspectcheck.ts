@@ -41,6 +41,7 @@ function engine(deg: number) {
   check(world(rig.lobe).distanceTo(axis.clone().multiplyScalar(1.2)) < 1e-6, 'a lobe in a tilted, mirrored frame rises straight up the bore, its two tags adding up');
   const lines = host.children.find(o => (o as THREE.LineSegments).isLineSegments) as THREE.LineSegments, p = lines.geometry.attributes.position, d = lines.geometry.attributes.lineDistance;
   check(lines.visible && near(d.getX(3), 0.8, 1e-5) && V(p.getX(3), p.getY(3), p.getZ(3)).distanceTo(world(rig.piston)) < 1e-5, 'the leader ends on the displaced part');
+  rig.steel.visible = false; frame(on, 1 / 60); check(near(d.getX(3), 0) && lines.visible, 'a part that is not drawn has no leader'); rig.steel.visible = true;
   // rebuilt while exploded: the new engine appears where the old one was
   ex.bind(null); check(near(rig.piston.position.y, pose(), 1e-12), 'releasing an engine puts it back together');
   host.remove(rig.root); rig = engine(-0.4); host.add(rig.root); rig.piston.position.y = pose(); ex.bind(rig.root); frame(on, 0);
@@ -72,6 +73,14 @@ function engine(deg: number) {
   clip.update(INSPECT_OFF); check(!rig.steel.clippingPlanes && !rig.shell.clippingPlanes && rig.shell.side === THREE.FrontSide && !hit(rig.casting, 0.5), 'switching off restores every material');
   clip.update(cut); clip.bind(null); check(rig.throttle.material === rig.steel && !rig.shell.clippingPlanes, 'releasing an engine gives its materials back');
   clip.bind(rig.root, V(0, 0, 0), V(NaN, 0, 0)); clip.update({ ...cut, clipPos: NaN }); check(Number.isFinite(clip.plane.constant + clip.plane.normal.x), 'a zero-size box gives a finite plane');
+  // leaders are cut with their own kind of part
+  {
+    const ex = createExplodedView(host), c = createClipPlane(host, gl, [ex.materials[0]], [ex.materials[1]]), r = engine(0); host.add(r.root); tagExplode(r.casting, 'induction', V(0, 100, 0));
+    ex.bind(r.root); c.bind(r.root, V(2, 4, 6), V(0, 1, 0)); c.update(cut);
+    const g = (host.children.find(o => (o as THREE.LineSegments).isLineSegments && (o as THREE.LineSegments).material instanceof Array) as THREE.LineSegments).geometry.groups;
+    check(g[0].count === 2 && g[1].start === 2 && ex.materials[0].clippingPlanes?.[0] === c.plane && !ex.materials[1].clippingPlanes?.length, 'a castings-only cut takes the leaders of castings and no others');
+    c.dispose(); ex.dispose(); host.remove(r.root);
+  }
   // a long exhaust shifts the box, not the middle cut: core at z = 1 in a box spanning -3..3
   const off = new THREE.Group(), core = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial()); core.position.z = 1; tagClipCore(core); off.add(core); host.add(off);
   clip.bind(off, V(2, 4, 6), V(0, 0, 0));
@@ -92,6 +101,16 @@ const run = (plan: FlowPlan, e: (typeof ENGINES)[number], unit: number) => {
   o.dispose(); check(host.children.length === 0, `${e.id}: overlay leaves nothing behind`);
   return fluids;
 };
+// a gallery that lifts off with its head stays joined to the block's circuit by a run of dots, and only then
+{
+  const host = new THREE.Group(), head = new THREE.Group(); host.add(head);
+  const plan: FlowPlan = { routes: [{ fluid: 'oil', pts: [V(0, 0, 0), V(0, 200, 0)] }, { fluid: 'oil', pts: [V(0, 200, 0), V(200, 200, 0)], parent: head }] } as FlowPlan;
+  const o = createFlowOverlay(host, plan, ENGINES.find(x => !x.electric && !x.rotary)!, 90), s = { rpm: 3000, running: true, paused: false, timeScale: 1 } as SimState;
+  const top = () => { let y = 0; host.traverseVisible(q => { const g = (q as THREE.Points).isPoints && (q as THREE.Points).geometry; for (let i = 0, a = g && g.attributes.position; a && i < a.count; i++) if (q.parent?.parent !== head) y = Math.max(y, a.getY(i)); }); return y; };
+  const go = () => { for (let i = 0; i < 100; i++) o.update(s, { coolantFlow: true, oilFlow: true }, 0.02); return top(); };
+  check(go() < 230, 'no joining dots on an assembled engine'); head.position.y = 300; const y = go(); check(y > 380 && y < 530, `joining dots reach the lifted head (${y.toFixed(0)} of 500 mm)`);
+  o.dispose();
+}
 for (const e of ENGINES.flatMap(x => x.eras ?? [x])) {
   if (e.electric) { const f = run(planMotor([{ x: 0, stackMm: 140, jacketR: 119, inverterY: 185 }]), e, 90); check(f.has('coolant') && !f.has('oil'), `${e.id}: coolant only`); continue; }
   if (e.rotary) {

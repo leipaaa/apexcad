@@ -79,7 +79,7 @@ const BASE: EnginePreset[] = [
     // Yamaha YZF-R1 (2015–) CP4: 998 cc, 79 × 50.9 mm, 13.0:1, crossplane crank firing 270-180-90-180 (1-3-2-4).
     // Yamaha: 200 PS @ 13,500 rpm, 113.3 Nm @ 11,500. shortcut: rod length and gearing from memory.
     id: 'r1cp4', fuelSystem: 'port', shake: 0.3,
-    gearbox: { label: 'R1 6-speed (quickshifter)', ratios: [2.533, 2.063, 1.762, 1.522, 1.364, 1.269], final: 4.187, tyreM: 0.31, kg: 280, cd: 0.6, area: 0.6, crr: 0.015, eta: 0.92, shiftS: 0.08 },
+    gearbox: { label: 'R1 6-speed (quickshifter)', ratios: [2.533, 2.063, 1.762, 1.522, 1.364, 1.269], final: 4.187, tyreM: 0.31, kg: 280, cd: 0.6, area: 0.6, crr: 0.015, eta: 0.92, shiftS: 0.08, grip: 12 },
     torqueShape: [[4000, 0.6], [6000, 0.72], [8000, 0.82], [10000, 0.95]],
     sound: { pipeMs: [1.7, 1.7], muffler: 2600, rasp: 0.75, body: 260, lump: 0.1, formants: [420, 1900], sharp: 0.75, drive: 0.6, intake: 0.8, skew: 0, whistle: 0, crackle: 0.5, lope: 0.05, level: 1.15 },
     look: { block: '#3a3a3a', cover: '#2b2b2b', finish: 'satin', strip: '#1a1a1a', plenum: '#2b2b2b', coils: 'strip', intake: 'itb-box', race: true },
@@ -92,7 +92,7 @@ const BASE: EnginePreset[] = [
     peakHp: 197, peakHpRpm: 13500, peakNm: 113.3, peakNmRpm: [11500, 11500], redline: 14000, idle: 1300,
   },
   {
-    id: 'k20c1', fuelSystem: 'direct', gearbox: { label: 'FK2 Type R 6MT', ratios: [3.625, 2.115, 1.529, 1.125, 0.911, 0.734], final: 3.842, tyreM: 0.3236, kg: 1382, cd: 0.33, area: 2.2, crr: 0.015, eta: 0.9, shiftS: 0.26 }, torqueShape: [[1500, 0.6], [2000, 0.85]], sound: { pipeMs: [2.1, 2.1], muffler: 2100, rasp: 0.65, body: 230, lump: 0.08, formants: [390, 1650], sharp: 0.4, drive: 0.3, intake: 0.3, skew: 0, whistle: 0.55, crackle: 0.15, lope: 0 }, look: { block: '#9a9b97', cover: '#b81d24', finish: 'crinkle', strip: '#141414', plenum: '#1a1a1a', coils: 'strip' }, name: 'Honda K20C1', car: 'Honda Civic Type R (FK2, 2015–2017)', layout: 'I', configLabel: 'Inline-4',
+    id: 'k20c1', fuelSystem: 'direct', gearbox: { label: 'FK2 Type R 6MT', ratios: [3.625, 2.115, 1.529, 1.125, 0.911, 0.734], final: 3.842, tyreM: 0.3236, kg: 1382, cd: 0.33, area: 2.2, crr: 0.015, eta: 0.9, shiftS: 0.26, grip: 5.5 }, torqueShape: [[1500, 0.6], [2000, 0.85]], sound: { pipeMs: [2.1, 2.1], muffler: 2100, rasp: 0.65, body: 230, lump: 0.08, formants: [390, 1650], sharp: 0.4, drive: 0.3, intake: 0.3, skew: 0, whistle: 0.55, crackle: 0.15, lope: 0 }, look: { block: '#9a9b97', cover: '#b81d24', finish: 'crinkle', strip: '#141414', plenum: '#1a1a1a', coils: 'strip' }, name: 'Honda K20C1', car: 'Honda Civic Type R (FK2, 2015–2017)', layout: 'I', configLabel: 'Inline-4',
     cylinders: 4, displacementCc: 1996, boreMm: 86, strokeMm: 85.9, rodMm: 139, compression: 9.8,
     valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 16v, VTEC (exhaust) + dual VTC',
     stockInduction: 'turbo', stockBoostBar: 1.6, inductionLabel: 'Single mono-scroll turbo',
@@ -156,7 +156,7 @@ const BASE: EnginePreset[] = [
     // Nissan RB26DETT (R32–R34 Skyline GT-R): 2568 cc, 86 × 73.7 mm, 8.5:1, twin parallel ceramic T28 turbos,
     // six individual throttle bodies, quoted 280 PS @ 6800 rpm / 368 Nm @ 4400 rpm (Wikipedia, Nissan RB engine).
     // shortcut: 121.5 mm rod is the commonly quoted figure, not a Nissan document.
-    id: 'rb26', fuelSystem: 'port', gearbox: { label: 'R32 GT-R 5-speed', ratios: [3.214, 1.925, 1.302, 1.0, 0.752], final: 4.111, tyreM: 0.32, kg: 1430, cd: 0.4, area: 1.9 }, torqueShape: [[1200, 0.5], [2500, 0.7], [3500, 0.9]],
+    id: 'rb26', fuelSystem: 'port', gearbox: { label: 'R32 GT-R 5-speed', ratios: [3.214, 1.925, 1.302, 1.0, 0.752], final: 4.111, tyreM: 0.32, kg: 1430, cd: 0.4, area: 1.9, grip: 10 }, torqueShape: [[1200, 0.5], [2500, 0.7], [3500, 0.9]],
     sound: { pipeMs: [2.4, 2.4], muffler: 1900, rasp: 0.6, body: 200, lump: 0.07, formants: [330, 1500], sharp: 0.68, drive: 0.5, intake: 0.65, skew: 0, whistle: 0.7, crackle: 0.35, lope: 0.04 },
     look: { block: '#6d6e6b', cover: '#b3171f', finish: 'crinkle', strip: '#161616', plenum: '#a9aaa6', coils: 'strip' },
     name: 'Nissan RB26DETT', car: 'Nissan Skyline GT-R (R32–R34, 1989–2002)', layout: 'I', configLabel: 'Inline-6',
@@ -362,7 +362,7 @@ const BASE: EnginePreset[] = [
     // peripheral ports, three plugs per rotor, continuously variable telescopic intake. Firing order 1-3-2-4 (secondary source).
     // shortcut: trumpet travel, gearing and drag are representative.
     id: 'r26b', fuelSystem: 'port', torqueShape: [[2000, 0.55], [4000, 0.78], [5500, 0.94]],
-    gearbox: { label: 'Mazda/Porsche 5-speed', ratios: [2.2, 1.62, 1.27, 1.04, 0.86], final: 3.6, tyreM: 0.34, kg: 910, cd: 0.4, area: 1.75, crr: 0.014, eta: 0.92, shiftS: 0.16 },
+    gearbox: { label: 'Mazda/Porsche 5-speed', ratios: [2.2, 1.62, 1.27, 1.04, 0.86], final: 3.6, tyreM: 0.34, kg: 910, cd: 0.4, area: 1.75, crr: 0.014, eta: 0.92, shiftS: 0.16, grip: 12 },
     sound: { pipeMs: [1.05, 1.05], muffler: 4000, rasp: 1, body: 420, lump: 0.05, formants: [820, 3100], sharp: 1, drive: 0.85, intake: 0.7, skew: 0, whistle: 0, crackle: 0.8, lope: 0.35, level: 1.05 },
     look: { block: '#a9aaa7', cover: '#1b1b1b', finish: 'satin', plenum: '#c4c5c2', coils: 'none', race: true },
     name: 'Mazda R26B', car: 'Mazda 787B (Le Mans winner, 1991)', layout: 'R', configLabel: '4-rotor Wankel',
@@ -377,7 +377,7 @@ const BASE: EnginePreset[] = [
     // Ford-Cosworth DFV, late 1982 trim: 2,993 cc, 85.67 × 64.90 mm, flat-plane, gear-driven cams, 16°/16° valves, 34.5 / 29 mm.
     // Sources give 1-8-3-6-4-5-2-7, rod 132.84 mm, 11.0:1 for later engines. shortcut: valve lift and the torque curve are representative.
     id: 'dfv', eraLabel: 'Late (1982)', fuelSystem: 'port', torqueShape: [[4000, 0.55], [6000, 0.76], [7500, 0.92]],
-    gearbox: { label: 'Hewland FGA 5-speed', ratios: [2.36, 1.75, 1.4, 1.17, 1.0], final: 3.7, tyreM: 0.33, kg: 660, cd: 0.8, area: 1.45, crr: 0.016, eta: 0.92, shiftS: 0.18 },
+    gearbox: { label: 'Hewland FGA 5-speed', ratios: [2.36, 1.75, 1.4, 1.17, 1.0], final: 3.7, tyreM: 0.33, kg: 660, cd: 0.8, area: 1.45, crr: 0.016, eta: 0.92, shiftS: 0.18, grip: 12 },
     sound: { pipeMs: [1.15, 1.2], muffler: 4200, rasp: 1, body: 300, lump: 0.05, formants: [760, 3000], sharp: 1, drive: 0.7, intake: 1, skew: 0, whistle: 0, crackle: 0.5, lope: 0.45, level: 1.15 },
     look: { block: '#a5a6a2', cover: '#202123', finish: 'crinkle', plenum: '#c9cac6', coils: 'none', intake: 'itb', race: true },
     name: 'Ford-Cosworth DFV', car: 'Lotus 49 to McLaren MP4 (Formula 1, 1967–1982)', layout: 'V', configLabel: '90° V8 flat-plane',
@@ -394,7 +394,7 @@ const BASE: EnginePreset[] = [
     // Firing order 1-9-5-12-3-8-6-10-2-7-4-11 comes from a secondary source; it is the one consistent with those shared throws.
     // shortcut: rod length, valve angles, exhaust lift and gearing are representative.
     id: 'p912', fuelSystem: 'port', torqueShape: [[2500, 0.55], [4000, 0.72], [5500, 0.92]],
-    gearbox: { label: '917 5-speed', ratios: [2.5, 1.65, 1.22, 0.96, 0.8], final: 4.3, tyreM: 0.34, kg: 880, cd: 0.46, area: 1.65, crr: 0.015, eta: 0.92, shiftS: 0.24 },
+    gearbox: { label: '917 5-speed', ratios: [2.5, 1.65, 1.22, 0.96, 0.8], final: 4.3, tyreM: 0.34, kg: 880, cd: 0.46, area: 1.65, crr: 0.015, eta: 0.92, shiftS: 0.24, grip: 12 },
     sound: { pipeMs: [1.25, 1.35], muffler: 3800, rasp: 0.95, body: 270, lump: 0.05, formants: [640, 2700], sharp: 0.92, drive: 0.6, intake: 1, skew: 0.05, whistle: 0, crackle: 0.45, lope: 0.4, level: 1.15 },
     look: { block: '#b3b2a8', cover: '#a8a79c', finish: 'satin', plenum: '#d0d1cd', coils: 'none', intake: 'itb', race: true, finned: true, fan: true },
     name: 'Porsche Type 912', car: 'Porsche 917K 4.5 (Le Mans winner, 1970)', layout: 'F', configLabel: '180° flat-12, air-cooled',

@@ -65,7 +65,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     const scene = new THREE.Scene();
     // studio reflections: machined metal needs something to reflect or it reads as flat plastic
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const room = new RoomEnvironment(), envTex = pmrem.fromScene(room, 0.04).texture; room.dispose();
     scene.environment = envTex;
     scene.environmentIntensity = 0.55;
     const fog = scene.fog = new THREE.Fog(0x080808, 14, 34);
@@ -89,7 +89,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     scene.add(mount, fx);
     const flameMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(255,244,224,1)', 'rgba(255,107,26,0)'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
     const sootMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(18,18,18,0.9)', 'rgba(18,18,18,0)'), depthWrite: false, transparent: true });
-    const explode = createExplodedView(mount), clip = createClipPlane(mount, renderer, [explode.material]);
+    const explode = createExplodedView(mount), clip = createClipPlane(mount, renderer, [explode.materials[0]], [explode.materials[1]]);
     ctx.current = { renderer, scene, cam, controls, explode, clip, mount, fx, flames: [], soot: [] };
     const mnt = newMount();
 
@@ -146,8 +146,8 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
             c.fx.add(...c.flames, ...c.soot);
           }
           const big = Math.max(c.rig.size.x, c.rig.size.y, c.rig.size.z);
-          th.tips.forEach((tip, i) => {
-            tip.getWorldPosition(tmpV);
+          for (let i = 0; i < th.tips.length; i++) {
+            th.tips[i].getWorldPosition(tmpV);
             const f = c.flames[i], sm = c.soot[i];
             f.visible = s.flame > 0.05 && L.view.piping;
             f.position.copy(tmpV); f.scale.setScalar(big * 0.16 * s.flame * (0.7 + 0.5 * Math.random()));
@@ -155,7 +155,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
             sm.position.set(tmpV.x, tmpV.y + big * 0.08 * s.soot, tmpV.z);
             sm.scale.setScalar(big * 0.22 * s.soot);
             sm.material.opacity = 0.8 * s.soot;
-          });
+          }
         }
       }
       if (c.fly) {
@@ -172,13 +172,14 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     return () => {
       off(); ro.disconnect(); controls.dispose();
       explode.dispose(); clip.dispose(); ctx.current?.rig?.dispose();
-      envTex.dispose(); pmrem.dispose(); renderer.dispose(); el.removeChild(renderer.domElement);
+      for (const m of [flameMat, sootMat]) { m.map!.dispose(); m.dispose(); }
+      key.dispose(); envTex.dispose(); pmrem.dispose(); renderer.dispose(); el.removeChild(renderer.domElement);
       ctx.current = null;
     };
   }, []);
 
   // Blender parts: build once they arrive (or once loading gives up, with the procedural stand-ins)
-  const [partsReady, setPartsReady] = useState(false);
+  const [partsReady, setPartsReady] = useState(false), framed = useRef(false);
   useEffect(() => { loadParts().then(() => setPartsReady(true)); }, []);
 
   // (re)build engine when preset or induction changes
@@ -220,9 +221,11 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
       // falls through: engines without camshafts use the iso view
       default: pos.set(centre.x + d * 0.75, centre.y + d * 0.5, centre.z + d * 0.85);
     }
+    // nothing was framed until the first rig arrived: start there instead of flying in
+    if (!framed.current) { framed.current = true; c.cam.position.copy(pos); c.controls.target.copy(target); return; }
     c.fly = { pos, target };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [camera, engine]);
+  }, [camera, engine, partsReady]);
 
   return <div ref={host} className="viewport3d" />;
 }

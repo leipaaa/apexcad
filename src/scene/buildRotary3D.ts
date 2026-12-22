@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { EnginePreset, InductionConfig, SimState, ViewOptions } from '../types/engine';
-import { PHASE_COLORS } from '../sim/kinematics';
 import { isTurbo } from '../sim/dyno';
 import { firePhase, flankPoint, faceStroke, housingPoint, plugXs, rotorPose, rotorShaft, sinceFire, trumpetExt } from '../sim/rotary';
 import type { EngineRig } from './buildEngine3D';
@@ -11,10 +10,10 @@ import { tagExplode } from './explodedView';
 import { createFlowOverlay, planRotary } from './flowOverlay';
 import { MM, tipAt } from './buildEngine3D';
 import { Bin } from './castings';
-import { castOpacity, dress } from './materials';
+import { castOpacity, dress, STROKE_COLOR } from './materials';
 import type { PipeInfo } from './piping';
 import { part, turboAssembly } from './parts';
-import { slab, toothedShape } from './shapes';
+import { slab, toothedShape, freeTree } from './shapes';
 
 const D = Math.PI / 180;
 const CH = 20;                                   // samples per chamber edge
@@ -251,9 +250,12 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh && m.material !== housingMat && m.material !== plateMat) { m.castShadow = true; m.receiveShadow = true; } });
 
   let turboOmega = 0;
+  // the rotor's faces in its own frame, as [x, y] per strip point: they only turn and shift with it
+  const faces = [0, 1, 2].map(i => Array.from({ length: CH }, (_, j) => { const [x, y] = flankPoint(g, p0, i, j / (CH - 1)); return [x - p0.cx, y - p0.cy]; }));
+  const poses = rotors.map((_, k) => rotorPose(g, rotorShaft(g, 0, k)));
   const update = (s: SimState, dt: number) => {
     for (let k = 0; k < n; k++) {
-      const sh = rotorShaft(g, s.theta, k), pose = rotorPose(g, sh);
+      const pose = poses[k] = rotorPose(g, rotorShaft(g, s.theta, k));
       rotors[k].position.x = pose.cx; rotors[k].position.y = pose.cy; rotors[k].rotation.z = pose.a;
       // plug flash for the 25° after this rotor's compression TDC
       const since = sinceFire(g, s.theta, k);
@@ -262,16 +264,16 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
     shaft.rotation.z = rotorShaft(g, s.theta, 0) * D;
     if (racing) { ext += (trumpetExt(s.rpm) - ext) * Math.min(1, dt * (s.paused ? 0 : 7)); slide.position.x = TRAVEL * ext; }
     for (const c of chambers) {
-      const pose = rotorPose(g, rotorShaft(g, s.theta, c.k));
+      const pose = poses[c.k], ca = Math.cos(pose.a - p0.a), sa = Math.sin(pose.a - p0.a);
       const pos = c.geo.attributes.position.array as Float32Array;
       for (let j = 0; j < CH; j++) {
         const sj = j / (CH - 1);
-        const [hx, hy] = housingPoint(g, pose.a + ((c.i + sj) * 2 * Math.PI) / 3);
-        const [fx, fy] = flankPoint(g, pose, c.i, sj);
-        pos.set([hx, hy, 0, fx, fy, 0], j * 6);
+        // shortcut: housingPoint returns a fresh pair per point, give it an out argument in sim/rotary.ts if rotaries ever stutter
+        const h = housingPoint(g, pose.a + ((c.i + sj) * 2 * Math.PI) / 3), f = faces[c.i][j], o = j * 6;         // z stays 0
+        pos[o] = h[0]; pos[o + 1] = h[1]; pos[o + 3] = pose.cx + f[0] * ca - f[1] * sa; pos[o + 4] = pose.cy + f[0] * sa + f[1] * ca;
       }
       c.geo.attributes.position.needsUpdate = true;
-      c.mat.color.set(PHASE_COLORS[faceStroke(pose, c.i).stroke]);
+      c.mat.color.copy(STROKE_COLOR[faceStroke(pose, c.i).stroke]);
     }
     const sim = s.paused ? 0 : s.timeScale;
     const target = s.rpm < 50 ? 0 : 6 + 70 * s.boostBar + 30 * (s.rpm / e.redline);
@@ -296,7 +298,7 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
     thermal: { hot: [hot, down], charge: [comp], tips },
     dispose: () => {
       overlay.dispose();
-      root.traverse(o => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); });
+      freeTree(root);
       for (const m of own) m.dispose();
     },
   };

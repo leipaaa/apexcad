@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { encodeBuild, type Build } from '../sim/shareBuild';
 
+// shortcut: a page framed by claude.ai cannot read its own public address, so it is written here; update it if the artifact moves
+const PUBLIC_URL = 'https://claude.ai/artifact/1iBYZMr8w2GuacVu1k6VVN';
+
 /** Copies a link that restores this build; shows the link to copy by hand when the clipboard is refused. */
 export default function CopyBuildLink({ engine, induction, tune }: Build) {
   const [state, setState] = useState<'idle' | 'copied' | 'refused'>('idle');
   const field = useRef<HTMLInputElement>(null);
-  const url = location.href.split('#')[0] + encodeBuild({ engine, induction, tune });
+  const url = (self === top ? location.href.split('#')[0] : PUBLIC_URL) + encodeBuild({ engine, induction, tune });
   // the message is about the link that was copied, so it goes when the build changes
   useEffect(() => setState('idle'), [url]);
   useEffect(() => {

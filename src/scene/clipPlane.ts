@@ -8,6 +8,9 @@ export function tagClip(o: THREE.Object3D, kind: ClipKind, ...extra: THREE.Mater
 /** The block or housings: position 0 of the plane is the middle of this part, not of the box, which long exhausts pull off centre. */
 export function tagClipCore(o: THREE.Object3D) { tagClip(o, 'casting'); o.userData.clipCore = true; }
 
+/** Is this object cut with the castings? The nearest tag above it decides. */
+export function isCasting(o: THREE.Object3D | null): boolean { for (; o; o = o.parent) if (o.userData.clip) return o.userData.clip.kind === 'casting'; return false; }
+
 const AXES = ['x', 'y', 'z'] as const;
 type Drawn = THREE.Object3D & { material?: THREE.Material };
 interface Cut { mat: THREE.Material; casting: boolean; side: THREE.Side; single: boolean }
@@ -16,10 +19,10 @@ interface Cut { mat: THREE.Material; casting: boolean; side: THREE.Side; single:
  * Section plane through the engine, defined in the frame of `host` (the rotating mount group) and moved to world space
  * every frame, because three clips in world space: it stays fixed to the engine while the engine rocks on its mounts.
  * Draw order per frame: set the mount, then update(), then render.
- * `internals` = materials drawn outside the engine that are cut along with its internals (the leader lines).
+ * `castings` and `internals` = materials drawn outside the engine that are cut along with those (the leader lines).
  * shortcut: cut walls show their inside faces and are not capped, add stencil caps if the castings get true cavities.
  */
-export function createClipPlane(host: THREE.Object3D, renderer: Pick<THREE.WebGLRenderer, 'localClippingEnabled'>, internals: THREE.Material[] = []) {
+export function createClipPlane(host: THREE.Object3D, renderer: Pick<THREE.WebGLRenderer, 'localClippingEnabled'>, castings: THREE.Material[] = [], internals: THREE.Material[] = []) {
   renderer.localClippingEnabled = true;
   const plane = new THREE.Plane(), planes = [plane], local = new THREE.Plane(), nm = new THREE.Matrix3();
   const centre = new THREE.Vector3(), half = new THREE.Vector3(1, 1, 1), mid = new THREE.Vector3(), coreBox = new THREE.Box3();
@@ -64,12 +67,12 @@ export function createClipPlane(host: THREE.Object3D, renderer: Pick<THREE.WebGL
       half[k] = (Number.isFinite(h) ? Math.abs(h) : 0) * 1.002 + 1e-3; centre[k] = Number.isFinite(c) ? c : 0;   // a hair outside, so the end stops never graze a face
     }
     let core: THREE.Object3D | undefined;
-    const castings: Drawn[] = [], cast = new Set<THREE.Material>(), inner = new Set<THREE.Material>(internals), never = new Set<THREE.Material>();
+    const cutMeshes: Drawn[] = [], cast = new Set<THREE.Material>(castings), inner = new Set<THREE.Material>(internals), never = new Set<THREE.Material>();
     const walk = (o: Drawn, kind?: ClipKind) => {
       const tag = o.userData.clip as { kind: ClipKind; extra: THREE.Material[] } | undefined;
       if (o.userData.clipCore) core = o;
       if (tag) { kind = tag.kind; if (kind === 'casting') for (const m of tag.extra) cast.add(m); }
-      if (o.material) { (kind === 'casting' ? cast : kind === 'never' ? never : inner).add(o.material); if (kind === 'casting') castings.push(o); }
+      if (o.material) { (kind === 'casting' ? cast : kind === 'never' ? never : inner).add(o.material); if (kind === 'casting') cutMeshes.push(o); }
       for (const c of o.children) walk(c, kind);
     };
     walk(root);
@@ -80,7 +83,7 @@ export function createClipPlane(host: THREE.Object3D, renderer: Pick<THREE.WebGL
       for (const k of AXES) mid[k] = Number.isFinite(mid[k]) ? THREE.MathUtils.clamp(mid[k], centre[k] - half[k], centre[k] + half[k]) : centre[k];
     }
     // castings that share a material with something left whole get a twin of it, kept in step by update()
-    for (const mesh of castings) {
+    for (const mesh of cutMeshes) {
       const from = mesh.material!;
       if (!inner.has(from) && !never.has(from)) continue;
       let to = twins.find(t => t.from === from)?.to;

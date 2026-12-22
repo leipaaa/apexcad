@@ -220,7 +220,8 @@ export function buildValvetrain(e: EnginePreset, cyls: CylFrame[], mats: Materia
       }
       if (u.pins) { const t = s.pins[c.index] ?? 0; u.pins[0].position.z = -0.11 * B * t; u.pins[1].position.z = 0.11 * B * t; }
     }
-    mats.vtecPin.emissiveIntensity = s.pins.some(x => x >= 1) ? 1 : 0.15;
+    let locked = false; for (const x of s.pins) if (x >= 1) locked = true;
+    mats.vtecPin.emissiveIntensity = locked ? 1 : 0.15;
   };
   return { update, lines, lifts, travel, units, shafts };
 }

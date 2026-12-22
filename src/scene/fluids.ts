@@ -9,6 +9,8 @@ export interface FluidPath {
   pts: THREE.Vector3[]; fluid: 'oil' | 'coolant'; gravity?: boolean;
   /** Moving part whose frame the points are in; used by flowOverlay.ts, ignored here. */
   parent?: THREE.Object3D;
+  /** A straight run from pts[0] to where that point sits on `by`, a part at its parent's origin until the exploded view moves it. */
+  link?: { by: THREE.Object3D; back: boolean; len: number };
 }
 
 export const FLUID_COLORS = { oil: '#D9962B', coolant: '#F472B6' } as const;
@@ -36,10 +38,11 @@ export function buildFluids(paths: FluidPath[], unit: number, idle: number, redl
     const ps = paths.filter(p => p.fluid === fluid && p.pts.length >= 2);
     if (!ps.length) continue;
     const tables = ps.map(p => {
+      if (p.link) { const tab = new Float32Array(SAMPLES * 3); for (let i = 0; i < SAMPLES; i++) p.pts[0].toArray(tab, i * 3); return { tab, len: p.link.len, gravity: false, link: p.link }; }
       const curve = new THREE.CatmullRomCurve3(p.pts, false, 'centripetal');
       const pts = curve.getSpacedPoints(SAMPLES - 1), tab = new Float32Array(SAMPLES * 3);
       pts.forEach((v, i) => v.toArray(tab, i * 3));
-      return { tab, len: curve.getLength(), gravity: !!p.gravity };
+      return { tab, len: curve.getLength(), gravity: !!p.gravity, link: undefined };
     });
     const total = tables.reduce((a, t) => a + t.len, 0);
     // particle density per unit length, so long galleries and short feeds look equally full
@@ -64,6 +67,7 @@ export function buildFluids(paths: FluidPath[], unit: number, idle: number, redl
       for (let i = 0; i < n; i++) {
         const t = tables[pathOf[i]], f = u[i] * (SAMPLES - 1), a = Math.min(SAMPLES - 2, Math.floor(f)), w = f - a;
         for (let c = 0; c < 3; c++) pos[i * 3 + c] = t.tab[a * 3 + c] * (1 - w) + t.tab[(a + 1) * 3 + c] * w + jit[i * 3 + c];
+        if (t.link) { const s = t.link.back ? 1 - u[i] : u[i], o = t.link.by.position; pos[i * 3] += o.x * s; pos[i * 3 + 1] += o.y * s; pos[i * 3 + 2] += o.z * s; }
       }
       geo.attributes.position.needsUpdate = true;
     };

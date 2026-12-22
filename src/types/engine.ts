@@ -117,6 +117,7 @@ export interface Gearbox {
   kg: number; cd: number; area: number;
   crr?: number;       // rolling resistance coefficient (default 0.012)
   eta?: number;       // driveline efficiency (default 0.9)
+  grip?: number;      // hardest launch the driven tyres allow, m/s² (default 7.5: rear drive on road tyres)
   shiftS?: number;    // shift time: ~0.12 s DCT / sequential, ~0.26 s manual
 }
 
