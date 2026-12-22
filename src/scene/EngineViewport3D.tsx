@@ -57,6 +57,8 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
   const [failed, setFailed] = useState(false);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; controls: OrbitControls;
+    /** Compile the new engine's shaders off the main thread; until then the last picture stays up and the page stays responsive. */
+    warm(rig: EngineRig): void;
     rig?: EngineRig; fly?: CameraMove; stage: THREE.Group;
     explode: ReturnType<typeof createExplodedView>; clip: ReturnType<typeof createClipPlane>;
     mount: THREE.Group; fx: THREE.Group; flames: THREE.Sprite[]; soot: THREE.Sprite[]; vapor: THREE.Sprite[];
@@ -135,7 +137,16 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     const wispTex = puffTexture('rgba(214,220,228,0.5)', 'rgba(214,220,228,0)');
     const sootMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(18,18,18,0.9)', 'rgba(18,18,18,0)'), depthWrite: false, transparent: true });
     const explode = createExplodedView(mount), clip = createClipPlane(mount, renderer, [explode.materials[0]], [explode.materials[1]]);
-    ctx.current = { renderer, scene, cam, controls, explode, clip, mount, fx, stage, flames: [], soot: [], vapor: [] };
+    let cold: EngineRig | undefined;
+    const warm = (rig: EngineRig) => {
+      cold = rig;
+      const done = () => { if (cold === rig && ctx.current) { cold = undefined; fit(); } };
+      const to = renderer.getRenderTarget();
+      renderer.setRenderTarget(liveRef.current.view.bloom ? composer.readBuffer : null);     // shaders differ between the bloom chain and the bare canvas
+      const ready = renderer.compileAsync(scene, cam); renderer.setRenderTarget(to);
+      ready.then(done, done);
+    };
+    ctx.current = { warm, renderer, scene, cam, controls, explode, clip, mount, fx, stage, flames: [], soot: [], vapor: [] };
     const mnt = newMount();
     let wispT = 0, hazeT = 0;
 
@@ -146,14 +157,15 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     composer.addPass(new RenderPass(scene, cam)); composer.addPass(bloom); composer.addPass(new OutputPass());
     const draw = () => { if (liveRef.current.view.bloom) composer.render(); else renderer.render(scene, cam); };
 
-    const ro = new ResizeObserver(() => {
+    const fit = () => {
       const w = el.clientWidth, h = el.clientHeight;
-      if (!w || !h) return;                            // a hidden panel: keep the last buffers
+      if (!w || !h || cold) return;                    // a hidden panel, or shaders on their way: keep the last buffers
       renderer.setSize(w, h, false); composer.setSize(w, h);
       renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%';
       cam.aspect = w / h; cam.updateProjectionMatrix();
       draw();                                          // resizing clears the canvas: fill it before the browser paints
-    });
+    };
+    const ro = new ResizeObserver(fit);
     ro.observe(el);
 
     // click (not drag) to inspect a cylinder
@@ -234,7 +246,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
       controls.update();
       // an exploded engine is viewed from further away: the fog keeps behind it
       fog.near = Math.max(14, cam.position.distanceTo(controls.target) + 8); fog.far = fog.near + 20;
-      if (seen) draw();
+      if (seen && !cold) draw();
     });
     return () => {
       off(); ro.disconnect(); io.disconnect(); controls.dispose(); page.removeEventListener('change', touch);
@@ -266,6 +278,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     c.rig.setView(view);
     c.rig.setActive(activeCyl);
     c.explode.bind(c.rig.root, c.rig.stand.group); c.clip.bind(c.rig.root, c.rig.size, c.rig.centre);
+    c.warm(c.rig);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine, cyls, induction, starter, partsReady]);
 

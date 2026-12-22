@@ -51,7 +51,7 @@ const wrap = (a: number) => a - Math.round(a / (Math.PI * 4)) * Math.PI * 4;    
 /**
  * MS 500i power head: magnesium crankcase, finned cylinder with the decompression valve, injected throttle body and HD2 filter at the
  * back, box silencer at the front, flywheel fan on the starter side and the centrifugal clutch with its 7-tooth sprocket and chain.
- * shortcut: outside shapes are read off photos and the parts list, and the guide bar is cut short.
+ * shortcut: outside shapes are read off photos and the parts list; the guide bar is the 50 cm (20 in) one.
  */
 function saw(o: SmallCtx): SmallBody {
   const { B, r, deck, ext, mats, H, crank } = o, k = kit(o), { std, section } = k, fwd = V(0, 0, -2.6 * B);
@@ -117,12 +117,12 @@ function saw(o: SmallCtx): SmallBody {
     b.add(bronze, cylZ(11.5, 22, 24), 0, 0, zS - 1); b.add(steel, slab(toothedShape(7, rp - 2, 3.4, 4.2, 0, 11.6), 7), 0, 0, zS); for (const q of [-5, 5]) b.add(steel, cylZ(rp + 2.4, 2, 40), 0, 0, zS + q); b.flush(driven); }
   // brake band round the drum, its lever pivot; bar studs, tensioner, spiked bumper
   { const s = new THREE.Shape(); s.absarc(0, 0, 41, -0.4, Math.PI * 1.55, false); s.absarc(0, 0, 39.4, Math.PI * 1.55, -0.4, true); s.closePath(); front.bin.add(dark, slab(s, 13), 0, 0, zD - 1); front.bin.add(bolt, cylZ(4, 40, 16), 37, -16, zD + 16); front.runs.rod(dark, V(37, -16, zD), V(0, -40.5, zD), 2.4); }
-  const barEnd = 214, zB = zS, bar = new THREE.Shape(); bar.moveTo(38, 13); bar.lineTo(barEnd - 17, 17); bar.absarc(barEnd - 17, 0, 17, Math.PI / 2, -Math.PI / 2, true); bar.lineTo(38, -13); bar.closePath();
-  { const slot = new THREE.Path(); slot.moveTo(44, -3.5); slot.lineTo(44, 3.5); slot.lineTo(92, 3.5); slot.lineTo(92, -3.5); bar.holes.push(slot); const barM = dress(std('#d4d6d6', 0.35, 0.8), 'brushed', 0.4); front.bin.add(barM, slab(bar, 4.4), 0, 0, zB); front.bin.add(steel, cylZ(11, 5, 30), barEnd - 17, 0, zB); front.bin.add(dark, cylZ(3, 6, 14), barEnd - 17, 0, zB);
+  const barEnd = 590, nose = 26, zB = zS, bar = new THREE.Shape(); bar.moveTo(38, 17); bar.lineTo(110, 24); bar.lineTo(barEnd - nose, nose); bar.absarc(barEnd - nose, 0, nose, Math.PI / 2, -Math.PI / 2, true); bar.lineTo(110, -24); bar.lineTo(38, -17); bar.closePath();
+  { const slot = new THREE.Path(); slot.moveTo(44, -3.5); slot.lineTo(44, 3.5); slot.lineTo(92, 3.5); slot.lineTo(92, -3.5); bar.holes.push(slot); const barM = dress(std('#d4d6d6', 0.35, 0.8), 'brushed', 0.4); front.bin.add(barM, slab(bar, 4.4), 0, 0, zB); front.bin.add(steel, cylZ(17, 5, 30), barEnd - nose, 0, zB); front.bin.add(dark, cylZ(4, 6, 14), barEnd - nose, 0, zB);
     for (const x of [54, 76]) { front.bin.add(bolt, cylZ(4, 34, 16), x, 0, zB + 8); front.bin.add(steel, cylZ(7.5, 7, 6), x, 0, zB - 8); front.bin.add(steel, cylZ(10, 1.8, 24), x, 0, zB - 4); } }
   c.bin.add(dark, slab((() => { const s = new THREE.Shape(); s.moveTo(72, 20); s.lineTo(72, -34); for (let i = 0; i < 5; i++) { s.lineTo(80, -34 + i * 11); s.lineTo(93, -28.5 + i * 11); s.lineTo(80, -23 + i * 11); } s.closePath(); return s; })(), 4), 0, 0, -Z0 + 4);
   // chain: drive links, tie straps and cutters travel round a stadium of sprocket and bar nose
-  const r1 = rp + 3.2, r2 = 20, xN = barEnd - 17, tilt = Math.asin((r1 - r2) / xN), run = Math.sqrt(xN ** 2 - (r1 - r2) ** 2), a1 = Math.PI + 2 * tilt, a2 = Math.PI - 2 * tilt, total = run * 2 + r1 * a1 + r2 * a2, LINKS = Math.round(total / pitch), step = total / LINKS;
+  const r1 = rp + 3.2, r2 = nose + 3, xN = barEnd - nose, tilt = Math.asin((r1 - r2) / xN), run = Math.sqrt(xN ** 2 - (r1 - r2) ** 2), a1 = Math.PI + 2 * tilt, a2 = Math.PI - 2 * tilt, total = run * 2 + r1 * a1 + r2 * a2, LINKS = Math.round(total / pitch), step = total / LINKS;
   /** Point on the loop at arc length s, and its heading: clockwise from the bar side, over the top towards the nose. */
   const chainAt = (s: number, out: { x: number; y: number; a: number }) => {
     s = ((s % total) + total) % total; const t0 = Math.PI / 2 - tilt;

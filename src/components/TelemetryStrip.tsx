@@ -69,7 +69,7 @@ export default function TelemetryStrip({ engine: e, s, tune, induction }: Props)
   // vacuum reads in inHg and boost in psi on a US gauge
   const map: Cell = us ? (s.mapBar < 0 ? ['MAP vacuum', signed(s.mapBar * 29.53, 1), 'inHg', flip] : ['MAP boost', signed(s.mapBar * 14.504, 1), 'psi', flip])
     : [s.mapBar < -0.02 ? 'MAP vacuum' : s.mapBar > 0.02 ? 'MAP boost' : 'MAP', signed(s.mapBar, 2), 'bar', flip];
-  const q = s.jet, small = e.peakHp < 10 && !q ? 2 : 0;
+  const q = e.jet && s.jet, small = e.peakHp < 10 && !q ? 2 : 0;
   const cells: Cell[] = q ? [
     ['Thrust', q.thrustKn.toFixed(0), 'kN'], ['Thrust', Math.round(q.thrustKn * LBF).toLocaleString('en-US'), 'lbf'],
     ['N1 fan', q.n1.toFixed(1), '%'], ['N2 IP', q.n2.toFixed(1), '%'], ['N3 HP', q.n3.toFixed(1), '%'],
@@ -130,7 +130,7 @@ export default function TelemetryStrip({ engine: e, s, tune, induction }: Props)
           <span className="redline-note">limit {e.redline.toLocaleString('en-US')}</span>
           {(gb || e.electric) && (
             <button className="gear-read" onClick={() => setMph(!mph)} title="Switch km/h / mph">
-              {gb && <b className="num">{s.gear || 'N'}</b>}<span className="num">{spd(s.speedMs)}</span> {mph ? 'mph' : 'km/h'}
+              {gb && <b className="num">{s.gear || 'N'}</b>}<span className="num speed">{spd(s.speedMs)}</span> {mph ? 'mph' : 'km/h'}
               {gb && s.gear > 0 && <span className="ratio num">× {(gb.ratios[s.gear - 1] * gb.final).toFixed(2)}</span>}
             </button>
           )}

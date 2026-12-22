@@ -163,7 +163,8 @@ canvas.click { cursor: pointer; }
 .cluster { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .tach { display: grid; grid-template-columns: auto auto auto; grid-template-rows: auto auto; align-items: center; column-gap: 16px; row-gap: 6px; padding: 10px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .tach-read { display: flex; align-items: baseline; gap: 8px; grid-row: 1 / 3; }
-.rpm { font-size: 44px; font-weight: 600; line-height: 0.95; min-width: 4.3ch; text-align: right; letter-spacing: -0.04em; }
+.rpm, .gear-read .speed { font-size: 44px; font-weight: 600; line-height: 0.95; min-width: 4.3ch; text-align: right; letter-spacing: -0.04em; color: var(--ink); }
+.gear-read .speed { min-width: 2.6ch; }
 .unit { color: var(--muted); font-size: 13px; }
 .arc { width: 92px; grid-row: 1 / 3; margin: -4px 0; }
 .arc g path { fill: none; stroke: #2b2b2b; stroke-width: 7; transition: stroke 200ms; }
@@ -190,7 +191,6 @@ canvas.click { cursor: pointer; }
 .ratios input::-webkit-inner-spin-button { appearance: none; }
 .gear-read { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 6px; margin: -4px -6px -4px 4px; color: var(--muted); font-size: 12px; }
 .gear-read b { font-size: 26px; font-weight: 600; color: var(--accent-ink); min-width: 0.7em; }
-.gear-read .num { color: var(--ink-2); font-size: 14px; }
 .gears { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
 .gears .seg { flex: 1; }
 .gears .seg button { padding: 4px 0; min-width: 0; font-family: var(--mono, ui-monospace); }
@@ -318,7 +318,7 @@ select { background: var(--panel-2); border: 1px solid var(--line-2); border-rad
 }
 @media (max-width: 1360px) {
   .readouts dd .num { font-size: 17px; }
-  .rpm { font-size: 40px; }
+  .rpm, .gear-read .speed { font-size: 40px; }
   .led { width: 10px; height: 10px; }
   .tach { column-gap: 12px; padding: 10px 12px; }
   .readouts div { padding: 5px 9px; }
@@ -378,7 +378,8 @@ select { background: var(--panel-2); border: 1px solid var(--line-2); border-rad
   .vp-tools { justify-content: flex-start; }
   .overlay-legend { gap: 10px; font-size: 11.5px; }
   .tach { grid-template-columns: auto 1fr; padding: 10px 12px; }
-  .tach-read { grid-row: auto; }
+  .tach-read { grid-row: auto; flex-wrap: wrap; row-gap: 10px; }
+  .gear-read { margin-left: -6px; }
   .arc { grid-row: 1; width: 76px; }
   .leds, .flags { grid-column: 1 / -1; }
   .leds { gap: 3px; }
