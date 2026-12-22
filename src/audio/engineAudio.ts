@@ -105,6 +105,8 @@ export interface AudioParams {
   vol: number; bov: number; bovMode: number; regen?: number; torque?: number; knock: number;
   shiftCut: number; shiftPop: number; crackleHeat: number; lambda: number;
   lope: number;
+  starter?: number;                           // 1 while the starter motor turns the engine (SimState.starter)
+  burn?: number;                              // strength of this cycle against nominal (SimState.burn)
   exAdv?: number; inAdv?: number;             // live cam advance incl. phasers, crank degrees (SimState.exAdv / inAdv)
   evMode?: 0 | 1 | 2;                         // Comfort / Sport / Eco Pro (Tune.evSound); only cars with the switch react
   evLock?: number;                            // 2-speed axle: 0 = 1st, 1 = 2nd (SimState.evLock)

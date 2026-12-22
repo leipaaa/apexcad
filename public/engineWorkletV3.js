@@ -86,7 +86,7 @@ class EngineProc extends AudioWorkletProcessor {
     this.p = { // per frame, host → worklet
       targetRpm: 0, theta: 0, throttle: 0, load: 0, boostBar: 0, turbo: 0, turboSpeed: 0, revLimiterCut: 0, exhaustMode: 0,
       uelEnabled: 0, scType: 0, scLevel: 0, vtec: 0, vol: 0.6, bov: 0, bovMode: 0, regen: 0, torque: 0, knock: 0,
-      shiftCut: 0, shiftPop: 0, crackleHeat: 0.5, lambda: 1, lope: undefined, exAdv: undefined, inAdv: undefined, evMode: 0, evLock: 1,
+      shiftCut: 0, shiftPop: 0, crackleHeat: 0.5, lambda: 1, lope: undefined, exAdv: undefined, inAdv: undefined, evMode: 0, evLock: 1, starter: 0, burn: 1,
     };
     this.v = SILENT; this.nextV = null;
     this.count = 0; this.wi = 0; this.src = 0; this.lastBov = this.lastShiftPop = NaN; this.evG = this.lockS = this.syn = this.breath = 1;
@@ -101,7 +101,7 @@ class EngineProc extends AudioWorkletProcessor {
     this.f1 = pair(); this.f2 = pair(); this.raspF = pair(); this.metalF = pair(); this.shape = [new Shaper(), new Shaper()];
     this.pink = new Float32Array(3); this.bodyF = new SVF(); this.airbox = new SVF(); this.howl = new SVF();
     this.whineF = new SVF(); this.rushF = new SVF(); this.bovF = new SVF(); this.flutF = new SVF(); this.scF = new SVF();
-    this.popEnv = new Float32Array(2); this.thumpF = new SVF(); this.pingF = new SVF(); this.clatF = new SVF(); this.tickF = new SVF();
+    this.popEnv = new Float32Array(2); this.thumpF = new SVF(); this.pingF = new SVF(); this.clatF = new SVF(); this.tickF = new SVF(); this.stF = new SVF();
     this.evF = new Float64Array(20); this.evPh = new Float64Array(20); this.evY = new Float64Array(20); this.road = new SVF();   // electric: oscillator pitch, phase, output
     // the user's recordings: two overlapping playheads each
     this.clips = null; this.nextClips = null;
@@ -118,6 +118,7 @@ class EngineProc extends AudioWorkletProcessor {
     }
     if (d.clips) { this.nextClips = d.clips; return; }
     if (d.src !== undefined) { this.src = d.src; return; }
+    if (d.starter && !this.p.starter) this.thump = Math.max(this.thump, 0.5);                 // the solenoid throws the pinion into the ring gear
     Object.assign(this.p, d);
     // counters: only a step up is an event (they restart from 0 with a new engine)
     if (d.bov !== undefined) {
@@ -159,12 +160,14 @@ class EngineProc extends AudioWorkletProcessor {
     const cut = p.load <= 0 || p.shiftCut || (p.revLimiterCut && ((c + cycle) & 3) !== 0);
     this.cut[k] = cut ? 1 : 0; this.fireT = cut ? 0.12 : 1;
     if (cut) {
+      if (p.starter) this.thump = Math.max(this.thump, 0.28);                                 // each compression kicks the block on its mounts
       if (p.load > 0 && Math.random() < 0.12 * v.crackle * (0.5 + p.crackleHeat)) this.bang(0.5 + Math.random() * 0.5); // unburnt fuel lights
       return;
     }
     let g = v.gains[k] * (1 + rnd() * (0.05 + 0.03 * idleness));                           // cycle-to-cycle variation
     const lope = Math.min(0.9, (p.lope === undefined ? v.lope : p.lope) * v.lopeGain);
     if (this.rpmS < v.idle * 1.7 && lope > 0) g *= 1 - (((k * 5 + cycle * 3) % 7) < 2 ? lope * 0.65 : 0) + lope * 0.25 * rnd(); // overlap dilutes some cycles
+    g *= 1 + (p.burn - 1) * idleness;                                                        // the same strong and weak cycles that make the revs hunt
     this.energy[k] = g; this.jit[k] = rnd() * 0.8 * idleness;
     // overrun: the first second after lifting off from high rpm lights fuel in the pipe, a few times a second
     if (this.thrS < 0.08 && this.rpmS > Math.max(2500, v.idle * 1.8)
@@ -310,6 +313,13 @@ class EngineProc extends AudioWorkletProcessor {
     }
     this.thumpF.x = w * this.thump; this.thumpF.fc = 120; this.thumpF.q = 0.3; this.thumpF.run(); this.thump *= 0.997;
     this.pingF.x = w * this.ping; this.pingF.fc = v.pingHz; this.pingF.q = 0.02; this.pingF.run(); this.ping *= 0.9985;
+    // ---- starter motor: pinion on a 118-tooth ring gear, so its pitch sags into every compression and it growls harder there
+    this.stG += ((p.starter ? 1 : 0) - this.stG) * (p.starter ? 0.0025 : 0.0012);
+    if (this.stG > 0.001) {
+      const mesh = this.stPh = (this.stPh + TAU * Math.min(3000, 118 * this.rpmS / 60 + 40) / FS) % (TAU * 100), strain = Math.max(0.3, Math.min(1.4, 1.5 - this.rpmS / 260));
+      this.stF.x = w; this.stF.fc = 1900; this.stF.q = 0.5; this.stF.run();
+      o += (Math.sin(mesh) * 0.5 + Math.sin(2 * mesh + 0.6) * 0.42 + Math.sin(3 * mesh) * 0.26 + Math.sin(5 * mesh) * 0.12 + Math.sin(mesh * 0.29) * 0.3 + this.stF.bp * 0.45) * 0.085 * strain * this.stG;
+    }
     this.fx = o + this.thumpF.lp * 1.1 + this.pingF.bp * 0.25;
   }
 
@@ -426,7 +436,7 @@ class EngineProc extends AudioWorkletProcessor {
 doubles(EngineProc, [
   'g', 'ang', 'angErr', 'rpmS', 'loadS', 'thrS', 'boostS', 'tspS', 'modeS', 'uelS', 'exAdvS', 'inAdvS', 'fireG', 'fireT', 'overrun',
   'turboPh', 'bovEnv', 'lastBov', 'flutEnv', 'flutPh', 'scPh', 'thump', 'lastShiftPop', 'ping', 'clat', 'tick', 'torqueS', 'swell',
-  'breath', 'sportS', 'evG', 'lockS', 'lfo', 'srcS', 'clipG', 'tilt', 'w', 'pinkN', 'syn', 'fx', 'rec', 'l', 'r',
+  'stG', 'stPh', 'breath', 'sportS', 'evG', 'lockS', 'lfo', 'srcS', 'clipG', 'tilt', 'w', 'pinkN', 'syn', 'fx', 'rec', 'l', 'r',
 ]);
 
 registerProcessor('engine-v3', EngineProc);

@@ -29,7 +29,7 @@ export const newMount = (): Mount => ({ roll: 0, rv: 0, pitch: 0, lift: 0 });
  */
 export function stepMount(m: Mount, s: SimState, e: EnginePreset, cyls: CylinderGeom[], dt: number) {
   const w0 = 2 * Math.PI * 5, zeta = 0.18;
-  const target = (s.torqueNm / Math.max(1, e.peakNm)) * 0.035;
+  const target = Math.max(-1.2, Math.min(1.2, (s.torqueNm + s.reactNm) / Math.max(1, e.peakNm))) * 0.035;
   const n = 4, h = dt / n;
   for (let i = 0; i < n; i++) {
     const a = -w0 * w0 * (m.roll - target) - 2 * zeta * w0 * m.rv;

@@ -185,6 +185,15 @@ if (argv.includes('--trim')) {
     check(dB(rms(run(p, 1).L) / full) < -3, 'the limiter cuts'); send(p, { shiftCut: 1 }); run(p, 0.15); const cut = dB(rms(run(p, 0.1).L) / full); check(cut < -6, `a shift cuts by only ${-cut.toFixed(1)} dB`);
   }
 
+  // ---------------------------------------------------------------- the starter
+  for (const id of ['gcv160', 'k20c1', 'w16']) {
+    const e = get(id), off = { targetRpm: 230, throttle: 0, load: 0 }, p = start(e, params(e, 230, 0, off)); run(p, 1); const coast = rms(run(p, 1).L);
+    send(p, { starter: 1 }); run(p, 0.3); const x = run(p, 1).L, S = spectrum(join([x, x])); let hot = 0; for (const v of x) if (Math.abs(v) > 0.87) hot++;
+    check(x.every(Number.isFinite) && hot === 0 && rms(x) > 0.012 && rms(x) > 1.4 * coast, `${id}: starter heard over a dead engine (${rms(x).toFixed(3)} against ${coast.toFixed(3)})`);
+    check(lineDb(S, 118 * 230 / 60 + 40, 6) > 6, `${id}: starter gear whine stands out`);
+    send(p, { starter: 0 }); run(p, 0.4); check(rms(run(p, 0.5).L) < 1.3 * coast + 0.002, `${id}: starter goes quiet once released`);
+  }
+
   // ---------------------------------------------------------------- the user's clips
   {
     // a "recording" with a known tone: 100 Hz at 3000 rpm has to play at 150 Hz at 4500, steady through the grain joins

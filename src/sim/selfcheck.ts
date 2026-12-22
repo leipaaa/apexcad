@@ -5,6 +5,10 @@ import { stockTorque, sweep } from './dyno.ts';
 import { newSimState, shiftTo, stepPhysics } from './physics.ts';
 import { defaultTune } from './drivetrain.ts';
 import { STOCK_LAB, accAt, camDirection, camSet, coilHeights, contactGap, events, headDims, idleLope, kinematics, liftAt, lobeOutline, minClearance, stockSet, velAt, type Pt } from './valvetrain.ts';
+import { oilFeed, oilPressure, coldSoak, warnRpm } from './thermals.ts';
+import { startEngine, stopEngine } from './cranking.ts';
+import { pistonLoad } from './stress.ts';
+import { fuelSystemOf } from './fuelEcu.ts';
 import { faceStroke, firePhase, flankPoint, housingPoint, rotorPose, rotorShaft, sinceFire, trumpetExt } from './rotary.ts';
 
 let fails = 0;
@@ -119,6 +123,58 @@ const run = (id: string, patch: Record<string, unknown>, secs: number, setup?: (
   check(dsl.knock === 0 && dsl.lambda > 1, `diesel λ ${dsl.lambda.toFixed(2)}`);
   const ts = ENGINES.find(x => x.id === 'yz250')!, c = buildCylinders(ts)[0];
   check(cyclePhase(0, c) === 0 && cyclePhase(360, c) === 0 && cyclePhase(180, c) === 360, 'two-stroke fires every 360°');
+}
+// starting, stopping and warming up
+{
+  const D = 0.004, rig = (id: string, patch = {}) => {
+    const e = ENGINES.find(x => x.id === id)!, cyls = buildCylinders(e), s = newSimState(e), t = { ...defaultTune(e), ...patch }, ind = { kind: e.stockInduction, boostBar: e.stockBoostBar };
+    return { e, s, t, cyls, go: (secs: number, each?: (t: number) => void) => { for (let i = 1; i <= secs / D; i++) { stepPhysics(s, e, ind, cyls, D, t); check(Number.isFinite(s.rpm + s.theta + s.oilC + s.oilBar + s.mapBar + s.burn) && s.rpm >= 0 && s.theta >= 0 && s.theta < 720, `${id}: state stays finite and in range`); each?.(i * D); } } };
+  };
+  for (const e0 of ENGINES) {
+    if (e0.electric) continue;
+    const { e, s, go } = rig(e0.id), id = e.id;
+    go(2); const hot = s.oilBar;
+    // Stop: fuel goes at once, the crank ends at rest, and it does not start again by itself
+    stopEngine(s); go(D); check(s.fuelGs === 0 && s.torqueNm === 0, `${id}: Stop cuts the fuel at once`);
+    let turns = 0, dir = 1; go(6, () => { const d = Math.sign(s.w); if (d && d !== dir) { turns++; dir = d; } }); check(s.rpm === 0 && !s.running, `${id}: comes to rest (${s.rpm.toFixed(0)} rpm)`);
+    if (['gcv160', 'yz250', 'm8114', 'cummins67'].includes(id)) check(turns >= 1, `${id}: rocks back off the last compression`);
+    if (['f140ga', 'w16', 'r26b', 'p912'].includes(id)) check(turns === 0, `${id}: coasts down without bouncing`);
+    // cold start: the starter slows into every compression, then it catches, flares and settles on a fast idle
+    coldSoak(s); startEngine(s, e); let lo = 1e9, hi = 0, sum = 0, n = 0;
+    while (s.starter && n < 999) go(D, () => { n++; if (s.starter && s.crankT < 0.8) { lo = Math.min(lo, s.rpm); hi = Math.max(hi, s.rpm); sum += s.rpm; } });
+    const mean = sum / (0.8 / D); check(s.running && mean > 175 && mean < 320, `${id}: cranks at ${mean.toFixed(0)} rpm`);
+    check(hi - lo > (e.cylinders <= 4 && !e.rotary ? 80 : 2), `${id}: cranking speed ripples by ${(hi - lo).toFixed(0)} rpm`);
+    let flare = 0; go(4, () => { flare = Math.max(flare, s.rpm); });
+    const fast = s.rpm; check(flare > e.idle && fast > e.idle * 1.05 && flare > fast * 0.9, `${id}: flares to ${flare.toFixed(0)}, fast idle ${fast.toFixed(0)}`);
+    if (fuelSystemOf(e) !== 'carb' && !e.diesel && e.idle <= 1000) check(fast > 1150 && fast < 1650, `${id}: EFI fast idle ${fast.toFixed(0)} rpm`);
+    if (oilFeed(e) === 'pump') check(s.oilBar > 2 * hot && hot > 0.8, `${id}: oil pressure ${s.oilBar.toFixed(1)} bar cold, ${hot.toFixed(1)} hot`);
+    check(s.vapor > 0.9 && warnRpm(e, s.oilC) < e.redline * 0.7, `${id}: cold exhaust steams, tach holds the revs down`);
+    s.warming = true; go(9); check(Math.abs(s.rpm / e.idle - 1) < 0.05 && s.vapor < 0.02 && warnRpm(e, s.oilC) === e.redline && !s.warming, `${id}: warm: idle ${s.rpm.toFixed(0)}, vapour ${s.vapor.toFixed(2)}, oil ${s.oilC.toFixed(0)} °C`);
+    // the pedal works at any moment
+    coldSoak(s); stopEngine(s); s.restart = true; go(8); check(s.running, `${id}: Cold start stops, cranks and fires by itself`);
+    s.throttle = 1; go(6); check(s.rpm > e.redline * 0.9, `${id}: a cold engine still revs (${s.rpm.toFixed(0)} rpm)`);
+    check(oilPressure(e, e.redline, 95) >= oilPressure(e, e.idle, 95) && oilPressure(e, e.redline, 20) < 7, `${id}: oil pressure climbs with rpm up to the relief valve`);
+  }
+  for (const id of ['i4m50', 'taycan', 'tesla3d7']) {
+    const { s, go } = rig(id); s.speedMs = 20; go(0.1); stopEngine(s); let last = 1e9; go(15, () => { check(s.rpm <= last + 1e-6, `${id}: glides down`); last = s.rpm; });
+    check(s.rpm === 0 && s.w === 0 && s.vapor === 0, `${id}: ends at 0 rpm, no bounce, no vapour`);
+  }
+  // a longer cam: less vacuum, a hunting idle; wide open there is no vacuum, on boost the gauge goes positive
+  const idle = (id: string, cam: typeof STOCK_LAB) => { const r = rig(id, { cam }); let lo = 1e9, hi = 0, map = 0; r.go(4); r.go(5, () => { lo = Math.min(lo, r.s.rpm); hi = Math.max(hi, r.s.rpm); map += r.s.mapBar * D / 5; }); return { hunt: (hi - lo) / r.e.idle, map }; };
+  const race = { ...STOCK_LAB, inDur: 30, exDur: 30 }, a = idle('k20c1', STOCK_LAB), b = idle('k20c1', race);
+  check(a.map < -0.6 && b.map > -0.42 && b.map < -0.25, `K20C1 idle vacuum ${a.map.toFixed(2)} bar stock, ${b.map.toFixed(2)} with a race cam`);
+  check(a.hunt < 0.02 && b.hunt > 0.06 && b.hunt < 0.35, `K20C1 idle hunts by ${(a.hunt * 100).toFixed(0)} % stock, ${(b.hunt * 100).toFixed(0)} % with a race cam`);
+  const wot = (id: string) => { const r = rig(id, { mode: 'dyno', dynoRpm: ENGINES.find(x => x.id === id)!.peakNmRpm[1] }); r.s.throttle = 1; r.go(4); return r.s.mapBar; };
+  check(Math.abs(wot('s85')) < 0.02 && Math.abs(wot('2jz') - ENGINES.find(x => x.id === '2jz')!.stockBoostBar) < 0.1, 'MAP: 0 wide open without boost, the boost target with it');
+}
+// forces on the piston: pressure squeezes the rod at firing, inertia stretches it at exhaust TDC and grows with rpm²
+for (const id of ['k20c1', 'ls3', 'gcv160', 'cummins67', 'yz250']) {
+  const e = ENGINES.find(x => x.id === id)!, c = buildCylinders(e)[0], at = (rpm: number, phi: number, nm: number, map: number) => pistonLoad({ ...newSimState(e), rpm, torqueNm: nm, mapBar: map, theta: (c.firingDeg + phi) % 720 }, e, c);
+  let peak = 0, mean = 0; const vd = e.displacementCc / e.cylinders, vol = (p: number) => (Math.PI / 4) * e.boreMm ** 2 * (e.strokeMm / 2 + e.rodMm - pinDistance(p, e.strokeMm / 2, e.rodMm)) / 1000, rpm = e.peakNmRpm[0];
+  for (let p = 0; p < 720; p++) { const f = at(rpm, p, e.peakNm, e.stockBoostBar); peak = Math.max(peak, f.bar); mean += f.bar * (vol(p + 1) - vol(p)) / vd; }
+  check(peak > 25 && peak < (e.diesel ? 260 : 190), `${id}: peak cylinder pressure ${peak.toFixed(0)} bar`);
+  const bmep = (e.peakNm * 4 * Math.PI) / (e.displacementCc / 10); if (!e.twoStroke) check(Math.abs(mean / (bmep + 1.2) - 1) < 0.2, `${id}: the pressure trace does the work of the torque (${mean.toFixed(1)} bar mean, ${(bmep + 1.2).toFixed(1)} expected)`);
+  const f1 = at(3000, 360, 0, 0), f2 = at(6000, 360, 0, 0); check(Math.abs(f2.inertia / f1.inertia - 4) < 1e-9 && Math.abs(f1.inertia - f1.pull) < 1e-6 * f1.pull && at(3000, 180, 0, 0).inertia < 0, `${id}: inertia pulls at TDC, pushes at BDC, ∝ rpm²`);
 }
 // valvetrain: lobe and follower touch all the way round, motion is smooth, springs never bind, at stock and at every slider's end stop
 {

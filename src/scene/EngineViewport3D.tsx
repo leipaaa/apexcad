@@ -40,6 +40,9 @@ function puffTexture(inner: string, outer: string) {
   return new THREE.CanvasTexture(c);
 }
 
+/** Vapour sprites per exhaust outlet. */
+const WISPS = 7;
+
 export type CameraPreset = 'iso' | 'front' | 'side' | 'top' | 'cyl' | 'cam';
 
 interface Props {
@@ -54,7 +57,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; controls: OrbitControls;
     rig?: EngineRig; fly?: CameraMove; stage: THREE.Group;
     explode: ReturnType<typeof createExplodedView>; clip: ReturnType<typeof createClipPlane>;
-    mount: THREE.Group; fx: THREE.Group; flames: THREE.Sprite[]; soot: THREE.Sprite[];
+    mount: THREE.Group; fx: THREE.Group; flames: THREE.Sprite[]; soot: THREE.Sprite[]; vapor: THREE.Sprite[];
   } | null>(null);
   const liveRef = useRef({ engine, cyls, view, inspect });
   liveRef.current = { engine, cyls, view, inspect };
@@ -112,10 +115,13 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     const mount = new THREE.Group(), fx = new THREE.Group(), stage = new THREE.Group();     // stage: the stand, which stays put
     scene.add(mount, fx, stage);
     const flameMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(255,244,224,1)', 'rgba(255,107,26,0)'), color: new THREE.Color(3.5, 2.2, 1.3), toneMapped: false, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+    // each wisp fades on its own, so each has its own material; dim enough to stay far below the bloom threshold
+    const wispTex = puffTexture('rgba(214,220,228,0.5)', 'rgba(214,220,228,0)');
     const sootMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(18,18,18,0.9)', 'rgba(18,18,18,0)'), depthWrite: false, transparent: true });
     const explode = createExplodedView(mount), clip = createClipPlane(mount, renderer, [explode.materials[0]], [explode.materials[1]]);
-    ctx.current = { renderer, scene, cam, controls, explode, clip, mount, fx, stage, flames: [], soot: [] };
+    ctx.current = { renderer, scene, cam, controls, explode, clip, mount, fx, stage, flames: [], soot: [], vapor: [] };
     const mnt = newMount();
+    let wispT = 0;
 
     // scene in linear HDR with 4× MSAA → bloom on what glows → tone mapping. Without bloom the scene goes straight to the canvas.
     const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
@@ -174,12 +180,15 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
             mat.color.copy(mat.userData.base).lerp(tmpC.copy(COOL).lerp(WARM, warm), 0.45);
           }
           if (c.flames.length !== th.tips.length) {
-            for (const sp of [...c.flames, ...c.soot]) c.fx.remove(sp);
+            for (const sp of [...c.flames, ...c.soot, ...c.vapor]) c.fx.remove(sp);
+            for (const sp of c.vapor) sp.material.dispose();
+            c.vapor = th.tips.flatMap(() => Array.from({ length: WISPS }, () => new THREE.Sprite(new THREE.SpriteMaterial({ map: wispTex, color: 0x9aa3ad, depthWrite: false, transparent: true }))));
             c.flames = th.tips.map(() => new THREE.Sprite(flameMat));
             c.soot = th.tips.map(() => new THREE.Sprite(sootMat));
-            c.fx.add(...c.flames, ...c.soot);
+            c.fx.add(...c.flames, ...c.soot, ...c.vapor);
           }
           const big = Math.max(c.rig.size.x, c.rig.size.y, c.rig.size.z);
+          if (!s.paused) wispT += dt * Math.max(0.05, s.timeScale);
           for (let i = 0; i < th.tips.length; i++) {
             th.tips[i].getWorldPosition(tmpV);
             const f = c.flames[i], sm = c.soot[i];
@@ -189,6 +198,15 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
             sm.position.set(tmpV.x, tmpV.y + big * 0.08 * s.soot, tmpV.z);
             sm.scale.setScalar(big * 0.22 * s.soot);
             sm.material.opacity = 0.8 * s.soot;
+            // condensation: wisps leave the pipe with the exhaust, then slow down, rise, spread and thin out
+            const out = Math.sign(tmpV.x) || 1, steam = L.view.piping && s.vapor > 0.02;
+            for (let j = 0; j < WISPS; j++) {
+              const p = c.vapor[i * WISPS + j]; p.visible = steam; if (!steam) continue;
+              const a = (wispT * 0.42 + j / WISPS + i * 0.13) % 1, sway = Math.sin(j * 2.6 + wispT * 0.9) * 0.05 * a;
+              p.position.set(tmpV.x + big * (out * 0.16 * Math.sqrt(a) + sway), tmpV.y + big * 0.34 * a * a + big * 0.02 * a, tmpV.z + big * (0.08 * a + sway * 0.6));
+              p.scale.setScalar(big * (0.05 + 0.26 * a));
+              p.material.opacity = 0.42 * s.vapor * Math.min(1, a * 8) * (1 - a) ** 1.6; p.material.rotation = j + a;
+            }
           }
         }
       }
@@ -203,6 +221,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     return () => {
       off(); ro.disconnect(); controls.dispose();
       explode.dispose(); clip.dispose(); ctx.current?.rig?.dispose();
+      for (const sp of ctx.current?.vapor ?? []) sp.material.dispose(); wispTex.dispose();
       for (const m of [flameMat, sootMat]) { m.map!.dispose(); m.dispose(); }
       for (const p of composer.passes) p.dispose(); composer.dispose();
       backdrop.geometry.dispose(); backdrop.material.dispose();

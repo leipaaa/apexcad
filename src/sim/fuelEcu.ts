@@ -1,5 +1,6 @@
 import type { EnginePreset, FuelId, FuelSystem, SimState, Tune } from '../types/engine.ts';
 import { isTurbo } from './dyno.ts';
+import { coldness } from './thermals.ts';
 
 /**
  * Fuel and ECU. Lambda λ is what the ECU targets at full load (closed loop λ = 1 at part throttle); true AFR = λ × stoich.
@@ -32,7 +33,7 @@ export function ecuStep(s: SimState, e: EnginePreset, t: Pick<Tune, 'fuel' | 'la
   const fuel = FUELS[e.diesel ? 'diesel' : t.fuel === 'diesel' ? 'premium' : t.fuel];
   const load = thr * Math.min(1, s.rpm / Math.max(1, e.idle * 1.2));
   const turbo = isTurbo(e.stockInduction) || s.boostBar > 0.1;
-  const overrun = s.throttle < 0.04 && s.rpm > e.idle * 1.5;           // deceleration fuel cut
+  const overrun = s.throttle < 0.04 && thr < 0.02 && s.rpm > e.idle * 1.5;   // deceleration fuel cut; not while a cold engine holds a fast idle
   const wot = Math.min(1, Math.max(0, (thr - 0.6) / 0.3));
   let mult = 1, egt = 0;
   if (e.diesel) {
@@ -41,7 +42,8 @@ export function ecuStep(s: SimState, e: EnginePreset, t: Pick<Tune, 'fuel' | 'la
     s.sparkBtdc = 4 + 10 * (s.rpm / e.redline);                          // start of injection
     egt = 160 * thr;
   } else {
-    s.lambda = overrun ? 9.99 : 1 + (t.lambda - 1) * wot;
+    // a cold engine runs rich until the closed loop takes over
+    s.lambda = overrun ? 9.99 : Math.min(1 - 0.14 * coldness(s.coolantC), 1 + (t.lambda - 1) * wot);
     const lam = Math.min(1.3, s.lambda);
     const fLam = 1 - 1.8 * (lam - 0.87) ** 2;
     const adv = t.timing;

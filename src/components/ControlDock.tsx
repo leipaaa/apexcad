@@ -9,7 +9,8 @@ interface Props {
   engine: EnginePreset;
   throttle: number; setThrottle(v: number): void; setPedal(down: boolean): void; pedalDown: boolean;
   timeScale: number; setTimeScale(v: number): void; paused: boolean; setPaused(v: boolean): void; step(deg: number): void;
-  running: boolean; setRunning(v: boolean): void;
+  running: boolean; cranking: boolean; setRunning(v: boolean): void;
+  cold: boolean; coldStart(): void; soak(cold: boolean): void;
   view: ViewOptions; setView(v: ViewOptions): void;
   induction: InductionConfig; setInduction(v: InductionConfig): void;
   gear: number; shift(g: number): void;
@@ -68,9 +69,13 @@ export default function ControlDock(p: Props) {
             <input type="range" min={0} max={1} step={0.01} value={p.throttle} onChange={ev => p.setThrottle(+ev.target.value)} />
           </label>
           <div className="row">
-            <button className={p.running ? 'btn warn' : 'btn go'} onClick={() => p.setRunning(!p.running)}>
-              <IconPower />{p.running ? 'Kill engine' : 'Start engine'}
+            <button className={p.running || p.cranking ? 'btn warn' : 'btn go'} onClick={() => p.setRunning(!p.running && !p.cranking)} title="Start / Stop">
+              <IconPower />{p.running ? 'Stop' : p.cranking ? 'Cranking' : 'Start'}
             </button>
+            {!p.engine.electric && <>
+              <button className="btn" onClick={p.coldStart} title="Stop, cool down to 20 °C and start again on the starter motor">Cold start</button>
+              <button className="btn" onClick={() => p.soak(!p.cold)} title={p.cold ? 'Bring coolant and oil up to temperature in a few seconds' : 'Cool the whole engine down to 20 °C'}>{p.cold ? 'Warm up' : 'Cold soak'}</button>
+            </>}
             <button className={`btn ${p.audioOn ? 'on' : ''}`} onClick={p.toggleAudio} aria-pressed={p.audioOn}>
               {p.audioOn ? <IconSoundOn /> : <IconSoundOff />}{p.audioOn ? 'Sound on' : 'Sound off'}
             </button>

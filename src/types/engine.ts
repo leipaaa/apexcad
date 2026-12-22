@@ -216,6 +216,18 @@ export interface SimState {
   lambda: number; knock: number; knockMargin: number; fuelGs: number; fuelLh: number; duty: number; sparkBtdc: number;
   // thermals
   headerC: number; chargeC: number; flame: number; soot: number;
+  oilC: number; oilBar: number;               // sump temperature and gallery pressure
+  warming: boolean;                           // Warm up button: temperatures racing up
+  vapor: number;                              // 0..1 condensation at the tailpipe of a cold engine
+  // starting and stopping (sim/cranking.ts)
+  starter: boolean; crankT: number;           // starter engaged, seconds until the engine catches
+  runT: number;                               // seconds since it caught
+  restart: boolean;                           // cold start asked for: crank again once the engine stands still
+  w: number;                                  // signed crank speed (rad/s) while the angle-resolved model runs; rpm is its size
+  seal: number;                               // 0..1 charge still trapped in the cylinders at standstill
+  reactNm: number;                            // gas + starter torque the mounts have to hold while cranking
+  mapBar: number;                             // manifold pressure, gauge: vacuum < 0 < boost
+  burn: number;                               // strength of this 720° cycle's combustion, 1 = nominal (rough cams vary it)
   // valvetrain (sim/valvetrain.ts): current lobes, phaser positions, total cam advance, VTEC pin travel per cylinder,
   // tightest piston-to-valve clearance through overlap
   cams?: CamSet; vvtIn: number; vvtEx: number; inAdv: number; exAdv: number; pins: number[]; clearIn: number; clearEx: number;

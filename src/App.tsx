@@ -19,7 +19,9 @@ import { IconClose, IconSoundOn } from './components/icons';
 import BrandLogo from './components/BrandLogo';
 import EngineSelector from './components/EngineSelector';
 import ValveTimingLab from './components/ValveTimingLab';
-import { idleLope } from './sim/valvetrain';
+import { camRough, lopeOf } from './sim/idle';
+import { startEngine, stopEngine } from './sim/cranking';
+import { coldSoak } from './sim/thermals';
 import TelemetryStrip from './components/TelemetryStrip';
 import { MotorCutaway2D, PhasePanel } from './components/MotorPanels';
 import { PHASE_UVW } from './sim/motor';
@@ -52,6 +54,7 @@ export default function App() {
   const [pedalDown, setPedalDown] = useState(false);
   const [lab, setLab] = useState(false);          // Valve Timing Lab replaces firing order + dyno
   const [headZoom, setHeadZoom] = useState(false);
+  const [stress, setStress] = useState(false);
   const [camOverlay, setCamOverlay] = useState(false);
   const [hintOpen, setHintOpen] = useState(true);
   const [tool, setTool] = useState<'inspect' | 'compare' | 'audio' | null>(null);   // one drawer at a time
@@ -91,14 +94,14 @@ export default function App() {
       if (L.audioOn) {
         const turbo = isTurbo(L.induction.kind), on = s.running ? 1 : 0;
         audio.set({
-          targetRpm: s.paused ? 0 : s.rpm * s.timeScale, theta: s.theta, throttle: s.throttle * on, load: Math.max(s.throttle, 0.1) * on,
+          targetRpm: s.paused || s.w < 0 ? 0 : s.rpm * s.timeScale, theta: s.theta, throttle: s.throttle * on, load: Math.max(s.throttle, 0.1) * on,
           boostBar: s.boostBar, turbo: turbo ? 1 : 0, turboSpeed: turbo ? Math.min(1.2, Math.max(0, s.boostBar) / Math.max(0.4, L.induction.boostBar)) : 0,
           scType: ({ 'roots-sc': 1, 'centrifugal-sc': 2, 'twin-screw-sc': 3 } as Record<string, number>)[L.induction.kind] ?? 0, evMode: L.tune.evSound, scLevel: L.induction.boostBar,
           revLimiterCut: s.limiter ? 1 : 0, exhaustMode: L.tune.exhaustMode, uelEnabled: L.tune.uel ? 1 : 0, vtec: s.vtec ? 1 : 0,
           regen: s.torqueNm < -1 ? 1 : 0, torque: Math.abs(s.torqueNm) / L.engine.peakNm, vol: L.volume * Math.min(1, 0.4 + s.timeScale),
           bov: s.bovEvent, bovMode: L.tune.flutter ? 1 : 0, knock: s.knock, shiftCut: s.shiftT > 0 ? 1 : 0, shiftPop: s.shiftPop,
           crackleHeat: Math.min(1, Math.max(0, (s.headerC - 300) / 600)), lambda: s.lambda,
-          lope: idleLope(L.engine, L.tune.cam), exAdv: s.exAdv, inAdv: s.inAdv, evLock: s.evLock,
+          lope: lopeOf(L.engine, L.tune.cam), starter: s.starter ? 1 : 0, burn: s.burn, exAdv: s.exAdv, inAdv: s.inAdv, evLock: s.evLock,
         });
       }
       teleT += dt;
@@ -264,7 +267,7 @@ export default function App() {
           )}
           <div className="overlay-hint">Drag to orbit · right-drag to pan · scroll to zoom{e.verticalShaft ? ' · vertical crankshaft, as fitted to the mower' : ''}</div>
         </div>
-        <div className={`side ${showLab ? 'with-lab' : ''}`}>
+        <div className={`side ${showLab ? 'with-lab' : stress && !e.electric && !e.rotary ? 'with-stress' : ''}`}>
           {e.electric ? (
             <>
               <div className="panel cut">
@@ -292,12 +295,13 @@ export default function App() {
             <>
               <div className="panel cut">
                 <div className="panel-h"><h2>Cylinder {activeCyl + 1} cutaway</h2><span>synced to the crank</span>
-                  {e.cam && <div className="panel-tools">
-                    <button className={`btn ${headZoom ? 'on' : ''}`} aria-pressed={headZoom} onClick={() => setHeadZoom(!headZoom)}>Zoom to valves</button>
-                    {!showLab && <button className="btn" onClick={() => setLab(true)}>Valve timing</button>}
-                  </div>}
+                  <div className="panel-tools">
+                    <button className={`btn ${stress ? 'on' : ''}`} aria-pressed={stress} onClick={() => setStress(!stress)} title="Show the forces on the piston and rod">Stress vectors</button>
+                    {e.cam && <><button className={`btn ${headZoom ? 'on' : ''}`} aria-pressed={headZoom} onClick={() => setHeadZoom(!headZoom)}>Zoom to valves</button>
+                    {!showLab && <button className="btn" onClick={() => setLab(true)}>Valve timing</button>}</>}
+                  </div>
                 </div>
-                <CylinderCutaway2D engine={e} cyls={cyls} activeCyl={activeCyl} zoom={headZoom} />
+                <CylinderCutaway2D engine={e} cyls={cyls} activeCyl={activeCyl} zoom={headZoom} stress={stress} rough={camRough(e, tune.cam)} />
               </div>
               {showLab && tele.cams ? (
                 <div className="panel labp">
@@ -325,7 +329,10 @@ export default function App() {
         timeScale={tele.timeScale} setTimeScale={v => { sim.current.timeScale = v; }}
         paused={tele.paused} setPaused={v => { sim.current.paused = v; }}
         step={deg => { sim.current.paused = true; advance(sim.current, cyls, deg + 720); }}
-        running={tele.running} setRunning={v => { sim.current.running = v; if (v && sim.current.rpm < e.idle * 0.5) sim.current.rpm = e.idle * 0.6; }}
+        running={tele.running} cranking={tele.starter || tele.restart} setRunning={v => (v ? startEngine(sim.current, e) : stopEngine(sim.current))}
+        cold={tele.coolantC < 60 && !tele.warming}
+        coldStart={() => { const s = sim.current; coldSoak(s); stopEngine(s); s.restart = true; }}
+        soak={cold => { if (cold) coldSoak(sim.current); else sim.current.warming = true; }}
         view={view} setView={setView}
         induction={induction} setInduction={setInduction}
         gear={tele.gear} shift={shift}

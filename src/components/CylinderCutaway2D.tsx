@@ -8,20 +8,21 @@ import {
 } from '../sim/valvetrain';
 import { FONT, SANS, useCanvas } from './useCanvas';
 import { fuelSystemOf } from '../sim/fuelEcu';
+import { pistonLoad } from '../sim/stress';
 
-interface Props { engine: EnginePreset; cyls: CylinderGeom[]; activeCyl: number; zoom?: boolean }
+interface Props { engine: EnginePreset; cyls: CylinderGeom[]; activeCyl: number; zoom?: boolean; stress?: boolean; /** 0..1, how much rougher than stock the cam idles */ rough?: number }
 
 const N_PART = 70;
 // flow particles: preallocated, parameterised along a port path (t 0..1), side 0 = intake, 1 = exhaust
 const part = { t: new Float32Array(N_PART), side: new Uint8Array(N_PART), jit: new Float32Array(N_PART) };
 for (let i = 0; i < N_PART; i++) { part.t[i] = Math.random(); part.side[i] = i % 2; part.jit[i] = Math.random() * 2 - 1; }
 
-export default function CylinderCutaway2D({ engine: e, cyls, activeCyl, zoom }: Props) {
-  const ref = useCanvas((g, w, h, s, dt) => draw(g, w, h, s, dt, e, cyls[Math.min(activeCyl, cyls.length - 1)], !!zoom && !!e.cam));
+export default function CylinderCutaway2D({ engine: e, cyls, activeCyl, zoom, stress, rough }: Props) {
+  const ref = useCanvas((g, w, h, s, dt) => draw(g, w, h, s, dt, e, cyls[Math.min(activeCyl, cyls.length - 1)], !!zoom && !!e.cam, !!stress, rough ?? 0));
   return <canvas ref={ref} className="fill" />;
 }
 
-function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt: number, e: EnginePreset, c: CylinderGeom, zoom: boolean) {
+function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt: number, e: EnginePreset, c: CylinderGeom, zoom: boolean, stress: boolean, rough: number) {
   const B = e.boreMm, R = B / 2, r = e.strokeMm / 2, L = e.rodMm;
   const ch = 0.3 * B, deck = r + L + ch + 1.2, pistonH = 0.62 * B, headH = e.cam ? headDims(e).headH : 0.95 * B;
   const phi = cyclePhase(s.theta, c), alpha = pistonAlpha(s.theta, c);
@@ -40,7 +41,7 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt
   const pad = zoom ? 6 : 12;
   // section fills the height; the stroke readout sits in the free space to its left
   const k = Math.min((h - 2 * pad) / (top - bottom), (secW - 24) / (B * (ohv ? 2.75 : 2.3)));
-  const cx = secW / 2, cy = pad + top * k;
+  const cx = secW * (stress && !zoom ? 0.62 : 0.5), cy = pad + top * k;
   const X = (x: number) => cx + x * k, Y = (y: number) => cy - y * k;
 
   g.lineJoin = 'round';
@@ -134,6 +135,22 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt
   }
   g.globalAlpha = 1;
 
+  // reversion: with a long overlap and deep vacuum, burnt gas is pushed back up the intake port once a cycle
+  if (kin) {
+    if (phi >= 360 && phi < 540 && (revert.phi < 360 || revert.phi > 540)) revert.t = s.running && rough > 0.02 && s.mapBar < -0.15 ? 0 : 1;
+    revert.phi = phi;
+    if (revert.t < 1) {
+      if (!s.paused) revert.t += (dt * s.timeScale) / 0.09;
+      const p = portPath(-1), t = Math.min(1, revert.t), at = 0.15 + 0.75 * (1 - (1 - t) ** 2);
+      for (let i = 0; i < 7; i++) {
+        const u = Math.max(0, at - i * 0.07) * 3, seg = Math.min(2, Math.floor(u)), f = u - seg;
+        g.fillStyle = i < 3 ? '#C9A48C' : '#FF9A5A'; g.globalAlpha = (0.2 + 0.4 * Math.min(1, rough * 1.5)) * (1 - t) * (1 - i * 0.09);
+        g.beginPath(); g.arc(X(p[seg][0] + (p[seg + 1][0] - p[seg][0]) * f), Y(p[seg][1] + (p[seg + 1][1] - p[seg][1]) * f + Math.sin(i * 2.4) * 0.03 * B), (0.05 + 0.06 * t) * B * k, 0, Math.PI * 2); g.fill();
+      }
+      g.globalAlpha = 1;
+    }
+  }
+
   // valvetrain: same solver and geometry as the 3D view, drawn in each valve's own frame
   if (kin) {
     drawValvetrain(g, e, kin.in, -1, X(0), Y(0), k, phi + s.inAdv, s.cams!.in, inMm, null);
@@ -194,6 +211,8 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt
   g.beginPath(); g.arc(X(pinX), Y(pinY), 0.24 * B * k, 0, Math.PI * 2); g.fill();
   g.beginPath(); g.arc(X(0), Y(sDist), 0.1 * B * k, 0, Math.PI * 2); g.fill();
 
+  if (stress && !zoom) drawStress(g, X, Y, k, h, s, e, c, crown, sDist, pinX, pinY, B, R);
+
   // header text
   // stroke readout lives under the timing ring, clear of the section drawing
   const ringH = Math.min(h - 58, ringW + 10);
@@ -206,6 +225,46 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt
   g.fillText(valveless ? '2-stroke · ports, no valves' : `in ${inMm.toFixed(1)} · ex ${exMm.toFixed(1)} mm`, tx, ringH + 32);
   if (gap <= 0) { g.textAlign = 'left'; badge(g, tx - 48, ringH + 40, 'Valve hits piston', '#EF4444'); }
   else if (s.vtec) { g.textAlign = 'left'; badge(g, tx - 22, ringH + 40, 'VTEC', '#EF4444'); }
+}
+
+/** Where the last reversion puff is: cycle phase seen last frame, and age 0..1. */
+const revert = { phi: 0, t: 1 };
+const kN = (n: number) => { const v = Math.abs(n) / 1000; return `${v.toFixed(v < 10 ? 1 : 0)} kN`; };
+const GAS = '#FF6B1A', PULL = '#7DB4FF';
+
+/** Live forces: gas on the crown (down), inertia at the wrist pin, and what is left for the rod: squeezed or stretched. */
+function drawStress(g: CanvasRenderingContext2D, X: XY, Y: XY, k: number, h: number, s: SimState, e: EnginePreset, c: CylinderGeom, crown: number, pin: number, pinX: number, pinY: number, B: number, R: number) {
+  const f = pistonLoad(s, e, c), rod = f.gas - f.inertia, two = e.twoStroke;
+  // both arrows share one scale: the pull at the redline draws one bore long; bigger loads saturate instead of leaving the panel
+  const ref = Math.max(f.pull, (f.pull * e.redline * e.redline) / Math.max(1, s.rpm * s.rpm)), len = (n: number) => Math.sign(n) * 1.15 * B * Math.tanh(Math.abs(n) / Math.max(1, ref) / 1.15);
+  const arrow = (x: number, y0: number, y1: number, col: string) => {
+    if (Math.abs(y1 - y0) * k < 3) return;
+    const d = Math.sign(y1 - y0), hd = Math.min(9, (Math.abs(y1 - y0) * k) / 2);
+    const path = () => { g.beginPath(); g.moveTo(X(x), Y(y0)); g.lineTo(X(x), Y(y1) + d * hd); g.moveTo(X(x) - hd * 0.8, Y(y1) + d * hd); g.lineTo(X(x), Y(y1)); g.lineTo(X(x) + hd * 0.8, Y(y1) + d * hd); g.closePath(); };
+    g.lineJoin = 'miter';
+    path(); g.strokeStyle = '#0B0B0C'; g.lineWidth = 7; g.stroke();
+    path(); g.strokeStyle = g.fillStyle = col; g.lineWidth = 3.5; g.stroke(); g.fill();
+  };
+  // the rod takes the difference
+  const strain = Math.min(1, Math.abs(rod) / Math.max(1, ref));
+  g.strokeStyle = rod < 0 ? PULL : GAS; g.globalAlpha = 0.25 + 0.75 * strain; g.lineWidth = 0.09 * B * k; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(X(pinX), Y(pinY)); g.lineTo(X(0), Y(pin)); g.stroke(); g.globalAlpha = 1; g.lineCap = 'butt';
+  const down = len(f.gas), up = len(f.inertia);
+  for (const x of [-0.55, 0, 0.55]) arrow(x * R, crown + (down > 0 ? 0.02 * B : -0.02 * B), crown - down * (x ? 0.8 : 1), GAS);
+  arrow(0.28 * R, pin, pin + up, PULL); arrow(-0.28 * R, pin, pin + up, PULL);
+  // figures, bottom left, clear of the crankcase circle
+  g.textAlign = 'left';
+  const share = Math.round((s.rpm / e.redline) ** 2 * 100), rows: [string, string, string][] = [
+    ['Gas', `${kN(f.gas)} ${f.gas < 0 ? 'up' : 'down'}`, GAS], ['Inertia', `${kN(f.inertia)} ${f.inertia < 0 ? 'down' : 'up'}`, PULL],
+    ['Rod', `${kN(rod)} ${rod < 0 ? 'pull' : 'push'}`, rod < 0 ? PULL : GAS], [two ? 'Peak pull, TDC' : 'Peak pull, exhaust TDC', '', '#A8A29E'], ['', `${kN(f.pull)}, ${share}% of redline`, PULL],
+  ];
+  rows.forEach(([name, val, col], i) => {
+    const y = h - 12 - (rows.length - 1 - i) * 16;
+    g.font = `12px ${SANS}`; const w = g.measureText(name).width; g.font = `600 12px ${FONT}`; const vw = val ? g.measureText(val).width : 0, vx = 10 + (name ? (val ? 48 : w) : 0);
+    g.fillStyle = 'rgba(11,11,12,0.72)'; g.fillRect(6, y - 12, (val ? vx + vw : 10 + w) - 2, 16);
+    g.font = `12px ${SANS}`; g.fillStyle = val ? '#A8A29E' : col; g.fillText(name, 10, y);
+    if (val) { g.font = `600 12px ${FONT}`; g.fillStyle = col; g.fillText(val, vx, y); }
+  });
 }
 
 function hatch(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {

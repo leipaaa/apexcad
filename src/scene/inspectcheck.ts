@@ -9,6 +9,7 @@ import { createClipPlane, tagClip, tagClipCore } from './clipPlane.ts';
 import { createExplodedView, tagExplode } from './explodedView.ts';
 import { createFlowOverlay, hasCoolant, hasPressureOil, planMotor, planPiston, planRotary, type FlowPlan } from './flowOverlay.ts';
 import type { FluidPath } from './fluids.ts';
+import { crankCheek } from './shapes.ts';
 
 (globalThis as { document?: unknown }).document ??= { createElement: () => ({ getContext: () => ({ createRadialGradient: () => ({ addColorStop() {} }), fillRect() {} }) }) };
 let fails = 0;
@@ -127,6 +128,18 @@ for (const e of ENGINES.flatMap(x => x.eras ?? [x])) {
   const plan = planPiston({ e, cyls, paths, crank, rowGap: B * 1.2, zOf: r => r * B * 1.2, phasers: [{ at: V(0, 300, -B) }] }), f = run(plan, e, B);
   check(f.has('coolant') === hasCoolant(e) && f.has('oil') === hasPressureOil(e), `${e.id}: only the circuits it has`);
   check(plan.routes.filter(r => r.parent === crank).length === (hasPressureOil(e) ? cyls.length : 0), `${e.id}: one drilling per big end`);
+}
+// ---- crank cheeks: the counterweight's mass hangs exactly opposite the pin, on every engine ----
+for (const e of ENGINES) {
+  if (e.electric || e.rotary) continue;
+  const g = crankCheek(e.strokeMm / 2, e.boreMm, 0.12 * e.boreMm), p = g.attributes.position, a = V(0, 0, 0), b = V(0, 0, 0), c = V(0, 0, 0); let m = 0, mx = 0, below = 0, deep = 0;
+  for (let i = 0; i < p.count; i += 3) { // signed tetrahedra against the origin give mass and first moment
+    a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2); const v = a.dot(b.clone().cross(c)) / 6, y = (a.y + b.y + c.y) / 4;
+    m += v; mx += (v * (a.x + b.x + c.x)) / 4; below += v * y; deep = Math.min(deep, a.y, b.y, c.y);
+  }
+  g.computeBoundingBox();
+  check(m > 0 && near(mx / m / e.boreMm, 0, 1e-3), `${e.id}: cheek is symmetric about the pin's axis`);
+  check(below / m < 0 && g.boundingBox!.max.y > e.strokeMm / 2 && near(deep, -(e.strokeMm / 2 + 0.25 * e.boreMm), 0.02 * e.boreMm), `${e.id}: counterweight outweighs the pin side (centre ${(below / m).toFixed(1)} mm)`);
 }
 if (fails) throw new Error(`${fails} inspection checks failed`);
 console.log('inspectcheck OK');

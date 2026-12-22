@@ -17,7 +17,7 @@ import { tagClip, tagClipCore } from './clipPlane';
 import { tagExplode } from './explodedView';
 import { createFlowOverlay, hasPressureOil, planPiston } from './flowOverlay';
 import type { InspectOptions } from '../types/inspect';
-import { armShape, boxUV, freeTree, slab, toothedShape } from './shapes';
+import { armShape, boxUV, crankCheek, freeTree, slab, toothedShape } from './shapes';
 import { buildTimingDrive, type CamWheel, type DriveLoop } from './timingDrive';
 import { buildValvetrain, type CylFrame } from './valvetrain3D';
 
@@ -137,9 +137,7 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
   tdcMark.position.set(0, r + 0.42 * B, zMax + flyZ);
   crank.add(fly, tdcMark);
   const pinGeo = new THREE.CylinderGeometry(0.25 * B, 0.25 * B, t * 1.08, 28).rotateX(Math.PI / 2);
-  const webT = 0.12 * B, webH = r + 0.36 * B;
-  const webGeo = new THREE.BoxGeometry(0.62 * B, webH, webT).translate(0, webH / 2, 0);
-  const cwGeo = new THREE.CylinderGeometry(r + 0.25 * B, r + 0.25 * B, webT, 32, 1, false, -Math.PI / 2, Math.PI).rotateX(Math.PI / 2);
+  const webT = 0.12 * B, cheekGeo = crankCheek(r, B, webT);
   const seenPins = new Set<string>();
   for (const c of cyls) {
     const throwG = new THREE.Group();
@@ -153,9 +151,8 @@ export function buildEngine3D(e: EnginePreset, cyls: CylinderGeom[], ind: Induct
     if (!seenPins.has(key)) {
       seenPins.add(key);
       for (const side of [-1, 1]) {
-        const web = new THREE.Mesh(webGeo, mats.steel); web.position.z = side * (t * 0.54 + webT / 2);
-        const cw = new THREE.Mesh(cwGeo, mats.rod); cw.position.z = side * (t * 0.54 + webT / 2);
-        throwG.add(web, cw);
+        const cheek = new THREE.Mesh(cheekGeo, mats.steel); cheek.position.z = side * (t * 0.54 + webT / 2); cheek.name = 'cheek';
+        throwG.add(cheek);
       }
     }
     crank.add(throwG);

@@ -41,6 +41,15 @@ export function slab(shape: THREE.Shape, depth: number) {
   return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 24 }).translate(0, 0, -depth / 2);
 }
 
+/** One crank cheek, pin at +y: a boss round the crankpin and a fan-shaped counterweight on the exact opposite side of the main journal. */
+export function crankCheek(r: number, B: number, thick: number) {
+  const Rc = r + 0.25 * B, half = 66 * Math.PI / 180, neck = 0.31 * B, bevel = Math.min(0.018 * B, thick * 0.2), s = new THREE.Shape(), at = (a: number): [number, number] => [Rc * Math.cos(a), Rc * Math.sin(a)];
+  const [rx, ry] = at(-Math.PI / 2 + half);
+  s.moveTo(neck, 0.1 * B); s.lineTo(0.33 * B, r); s.absarc(0, r, 0.33 * B, 0, Math.PI, false); s.lineTo(-neck, 0.1 * B);
+  s.quadraticCurveTo(-neck, ry * 0.55, -rx, ry); s.absarc(0, 0, Rc, -Math.PI / 2 - half, -Math.PI / 2 + half, false); s.quadraticCurveTo(neck, ry * 0.55, neck, 0.1 * B);
+  return new THREE.ExtrudeGeometry(s, { depth: thick - 2 * bevel, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 2, curveSegments: 28 }).translate(0, 0, bevel - thick / 2);
+}
+
 /** Give a geometry one vertex colour and make it mergeable with any other. */
 export function paint(g: THREE.BufferGeometry, color: number) {
   const o = g.index ? g.toNonIndexed() : g, c = new THREE.Color(color), n = o.attributes.position.count, a = new Float32Array(n * 3);
