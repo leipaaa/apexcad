@@ -48,7 +48,10 @@ function spanAt(s: Span, t: number, off: number): P2 {
  * phase relative to the sprocket.
  */
 export function buildTimingDrive(e: EnginePreset, loops: DriveLoop[], mats: Materials, hw: THREE.Material) {
-  const B = e.boreMm, group = new THREE.Group(), kind = e.timingDrive!, belt = kind === 'belt-front', gears = kind === 'gear-drive';
+  // one group per loop, so the exploded view can lift each bank's drive with its camshafts
+  const all = new THREE.Group(), loopGroups = loops.map(() => { const g = new THREE.Group(); all.add(g); return g; });
+  let group = all;
+  const B = e.boreMm, kind = e.timingDrive!, belt = kind === 'belt-front', gears = kind === 'gear-drive';
   const W = 0.05 * B;
   const spin: { o: THREE.Object3D; k: number }[] = [];                                  // rotation = −θ·k
   const hubs: { o: THREE.Object3D; k: number; side: Side | 'both' }[] = [];
@@ -80,7 +83,8 @@ export function buildTimingDrive(e: EnginePreset, loops: DriveLoop[], mats: Mate
     if (len) mesh(new THREE.CylinderGeometry(0.09 * B, 0.09 * B, len, 20).rotateX(Math.PI / 2), mats.cam, (z + shaftTo) / 2, w.x, w.y);
   };
 
-  for (const { wheels, z, shaftTo } of loops) {
+  for (const [li, { wheels, z, shaftTo }] of loops.entries()) {
+    group = loopGroups[li];
     if (gears) { gearTrain(wheels, z, shaftTo); continue; }
     // wheel sizes: cams exactly twice the crank wheel, small enough to clear each other and the crank wheel
     let rc = 0.26 * B;
@@ -192,7 +196,7 @@ export function buildTimingDrive(e: EnginePreset, loops: DriveLoop[], mats: Mate
     turned += wrap(s.theta - last + 360, 720) - 360; last = s.theta;
     for (const x of spin) x.o.rotation.z = -s.theta * DEG * x.k;
     for (const x of hubs) x.o.rotation.z = -(s.theta + (x.side === 'ex' ? s.exAdv : s.inAdv)) * DEG * x.k;
-    if (!group.visible) return;
+    if (!all.visible) return;
     for (const c of chains) {
       const L = c.links * c.pitch, travel = c.rc * turned * DEG;
       for (let i = 0; i < c.links; i++) {
@@ -204,5 +208,5 @@ export function buildTimingDrive(e: EnginePreset, loops: DriveLoop[], mats: Mate
       c.mesh.instanceMatrix.needsUpdate = true;
     }
   };
-  return { group, update };
+  return { group: all, loopGroups, update };
 }

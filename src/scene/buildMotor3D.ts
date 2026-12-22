@@ -5,6 +5,9 @@ import type { AxleUnit, EnginePreset, SimState, ViewOptions } from '../types/eng
 import { DEG, wrap } from '../sim/kinematics';
 import { PHASE_UVW, phaseCurrents, slotPhase } from '../sim/motor';
 import type { EngineRig } from './buildEngine3D';
+import { tagClip, tagClipCore } from './clipPlane';
+import { tagExplode } from './explodedView';
+import { createFlowOverlay, planMotor } from './flowOverlay';
 import { MM } from './buildEngine3D';
 import { castOpacity } from './materials';
 import { meshPhase, ringGearShape, slab, toothedShape, twoStage } from './shapes';
@@ -108,8 +111,7 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
         const z = -(Ls / 2 + 72 + k * 32);
         add(rotor, cyl(27, 15, 40), copper, 0, 0, z);
         add(rotor, new THREE.BoxGeometry(5, 5, Ls / 2 + 20 - 52 + k * 32), fieldMat, k ? 16 : -16, 10, (z - Ls / 2 - 6) / 2 - 10);  // lead from the ring to the coils
-        add(group, new THREE.BoxGeometry(15, 26, 11), carbon, 0, 27 + 13, z);
-        add(group, new THREE.CylinderGeometry(6, 6, 16, 12, 4, true), steel, 0, 27 + 33, z);
+        for (const o of [add(group, new THREE.BoxGeometry(15, 26, 11), carbon, 0, 27 + 13, z), add(group, new THREE.CylinderGeometry(6, 6, 16, 12, 4, true), steel, 0, 27 + 33, z)]) tagExplode(o, 'induction', new THREE.Vector3(0, 240, 0), { leader: false });
         const lead = new THREE.CatmullRomCurve3([new THREE.Vector3(k ? 14 : -14, 92, z), new THREE.Vector3(k ? 20 : -20, Ro + 30, z), new THREE.Vector3(k ? 24 : -24, Ro + 62, -Ls / 2 - 34)]);
         add(piping, new THREE.TubeGeometry(lead, 20, 5, 10), fieldMat);
       }
@@ -142,7 +144,7 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
     gearAt(out, d, m2, meshPhase(0, c, -Math.PI / 2, d), 30, gz + oz + 40);
     add(out, cyl(14, 640, 20), steel, 0, 0, gz + oz - 80); add(out, new THREE.SphereGeometry(34, 20, 14), gearMat, 0, 0, gz + oz + 40);
     for (const z of [gz + oz + 200, gz + oz - 370]) add(out, cyl(30, 40, 24), carbon, 0, 0, z);                          // CV joints
-    add(shell, box(270, 300, 120 + oz, 20), housingMat, 70, -40, gz + 22 + oz / 2);
+    const gearbox = add(shell, box(270, 300, 120 + oz, 20), housingMat, 70, -40, gz + 22 + oz / 2);
 
     // ---- 2-speed planetary: the rotor drives the sun, the ring drives the first spur gear ----
     let planet: { carrier: THREE.Group; ring: THREE.Group; p1: THREE.Object3D[]; p2: THREE.Object3D[] } | null = null;
@@ -183,6 +185,10 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
       const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(x, iy + 5, -100), new THREE.Vector3(x, iy + 10, -190), new THREE.Vector3(x * 1.4, iy - 35, -300)]);
       add(piping, new THREE.TubeGeometry(curve, 24, 11, 10), hv);
     }
+    // exploded view: the rotor slides out of the stator along its shaft, the gears and their case further; power electronics lift off
+    const slide = (o: THREE.Object3D, z: number) => tagExplode(o, 'rotating', new THREE.Vector3(0, 0, z));
+    slide(rotor, Ls + 260); slide(gears, Ls + 520); slide(gearbox, Ls + 900); tagExplode(piping, 'induction', new THREE.Vector3(0, 240, 0));
+    tagClipCore(shell); tagClip(piping, 'casting');
     let field = 0;
     return {
       group, shell, gears, piping, inverter: new THREE.Vector3(0, iy, 0), planetary: twoSpeed ? new THREE.Vector3(0, 0, gz) : undefined,
@@ -227,7 +233,8 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
   const base = new THREE.Mesh(new THREE.BoxGeometry(size.x * 0.8, 0.05, size.z * 0.7), std('#19191b', 0.85, 0.25));
   base.position.set(centre.x, floorY + 0.025, centre.z);
   standGroup.add(floor, grid, base);
-  root.add(standGroup);
+  root.add(standGroup); tagClip(standGroup, 'never');
+  const overlay = createFlowOverlay(unit, planMotor(units.map((u, i) => ({ x: u.group.position.x, stackMm: (i ? m.front! : m.rear)?.stackMm ?? 140, jacketR: 119, inverterY: u.inverter.y }))), e, 90);
   root.traverse(o2 => { const mesh = o2 as THREE.Mesh; if (mesh.isMesh && !(mesh.material as THREE.Material).transparent && mesh !== floor) { mesh.castShadow = true; mesh.receiveShadow = true; } });
 
   // rotor, carrier and ring angles are integrated: during a shift their ratios slide
@@ -258,8 +265,9 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
     // close-up of the planetary set, or of the slip rings
     camView: rear.planetary ? () => ({ target: at(rear.planetary!), pos: at(new THREE.Vector3(-150, 130, rear.planetary!.z + 330)) })
       : eesm ? () => { const z = -(m.rear!.stackMm / 2 + 60); return { target: at(new THREE.Vector3(0, 20, z)), pos: at(new THREE.Vector3(-260, 170, z - 330)) }; } : undefined,
-    update, setView, setActive: () => {},
+    update, inspect: overlay.update, setView, setActive: () => {},
     dispose: () => {
+      overlay.dispose();
       root.traverse(o2 => { const mesh = o2 as THREE.Mesh; if (mesh.geometry) mesh.geometry.dispose(); });
       for (const mt of own) mt.dispose();
     },

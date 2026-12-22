@@ -104,7 +104,7 @@ export function buildValvetrain(e: EnginePreset, cyls: CylFrame[], mats: Materia
   };
   let set = stockSet(e);
 
-  const units: Unit[] = [];
+  const units: Unit[] = [], shafts: { o: THREE.Object3D; cyl: number }[] = [];
   const lines: CamLine[][] = [];
   for (const [ci, c] of cyls.entries()) {
     const line: CamLine[] = []; lines.push(line);
@@ -183,7 +183,7 @@ export function buildValvetrain(e: EnginePreset, cyls: CylFrame[], mats: Materia
       if (at) {
         const shaft = small(new THREE.CylinderGeometry(k.rb * 0.6, k.rb * 0.6, segLen, 20).rotateX(Math.PI / 2), mats.cam); shaft.position.set(m * cx, cy, 0);
         const journal = small(new THREE.CylinderGeometry(k.rb * 0.85, k.rb * 0.85, 0.1 * B, 28).rotateX(Math.PI / 2), mats.steel); journal.position.set(m * cx, cy, -segLen * 0.5);
-        c.vFrame.add(shaft, journal);
+        c.vFrame.add(shaft, journal); shafts.push({ o: shaft, cyl: ci }, { o: journal, cyl: ci });
         line.push({ x: m * cx, y: cy, side: type === 'sohc-rocker' ? 'both' : side });
       }
     }
@@ -222,5 +222,5 @@ export function buildValvetrain(e: EnginePreset, cyls: CylFrame[], mats: Materia
     }
     mats.vtecPin.emissiveIntensity = s.pins.some(x => x >= 1) ? 1 : 0.15;
   };
-  return { update, lines, lifts, travel };
+  return { update, lines, lifts, travel, units, shafts };
 }

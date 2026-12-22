@@ -13,6 +13,8 @@ export interface Dims {
   /** Half-width of the square crankcase, and how deep the oil pan hangs below it. */
   cc: number; panH: number; pulleyZ: number; pulleyR: number;
   sideGroups: SideGroup[];
+  /** Exploded view: how far each head, with everything bolted to it, rises along its bank. */
+  headLift: number;
 }
 export interface SideGroup { sd: number; cs: CylinderGeom[]; bBar: number; z0: number; z1: number; w: number }
 export type ExtMat = (color: string, base: number, rough?: number, metal?: number) => THREE.MeshStandardMaterial;
@@ -60,8 +62,8 @@ export function beltAround(circles: { x: number; y: number; r: number }[], z: nu
  * core plugs (or cooling fins on an air-cooled engine), finned sump and the bellhousing flange. `inner` is a group that is
  * drawn in every X-ray setting, `outer` the skin.
  */
-export function buildCastings(d: Dims, ext: ExtMat, blockMat: THREE.MeshStandardMaterial, outer: THREE.Group) {
-  const { e, B, r, deck, headH, zMin, zMax, rowGap, cc } = d, bin = new Bin();
+export function buildCastings(d: Dims, ext: ExtMat, blockMat: THREE.MeshStandardMaterial, outer: THREE.Group, panGroup: THREE.Group, headGroups: THREE.Group[]) {
+  const { e, B, r, deck, headH, zMin, zMax, rowGap, cc } = d, bin = new Bin(), pan = new Bin();
   const web = ext(e.look.block, 0.13, 0.65, 0.5), bolt = ext('#8a8c8e', 0.35, 0.35, 0.85), zc = (zMin + zMax) / 2, len = zMax - zMin;
   // ---- main-bearing bulkheads: one between each pair of throws, with its cap and bolts ----
   const throwZ: number[] = [];
@@ -78,7 +80,8 @@ export function buildCastings(d: Dims, ext: ExtMat, blockMat: THREE.MeshStandard
     for (const x of [-0.36, 0.36]) bin.add(bolt, new THREE.CylinderGeometry(0.05 * B, 0.05 * B, 0.1 * B, 6), x * B, -0.58 * B, z);
   }
   // ---- cylinder banks ----
-  for (const g of d.sideGroups) {
+  for (const [gi, g] of d.sideGroups.entries()) {
+    const headBin = new Bin();
     const F = new THREE.Matrix4().makeRotationZ(-g.bBar * DEG), bot = r + 0.45 * B, hw = g.w * 0.47;
     if (!e.look.finned) for (const sx of [-1, 1]) {
       // jacket ribs between the bores, a stiffening rail, core plugs over every bore
@@ -108,18 +111,19 @@ export function buildCastings(d: Dims, ext: ExtMat, blockMat: THREE.MeshStandard
         };
         const n = Math.floor((deck - bot) / (0.105 * B));
         for (let i = 0; i < n; i++) bin.add(fin, plate(0.55 * B, 0.94 + 0.06 * Math.min(1, i / 4)), 0, bot + ((i + 0.5) * (deck - bot)) / n, d.zOf(c.row), F);
-        for (let i = 0; i < 5; i++) bin.add(fin, plate(0, d.headX / 2 / Rx + 0.12), 0, deck + ((i + 0.5) * headH * 0.62) / 5, d.zOf(c.row), F);
+        for (let i = 0; i < 5; i++) headBin.add(fin, plate(0, d.headX / 2 / Rx + 0.12), 0, deck + ((i + 0.5) * headH * 0.62) / 5, d.zOf(c.row), F);
       }
     }
+    headBin.flush(headGroups[gi]);
   }
-  // ---- oil pan: flange, cooling fins and drain plug ----
+  // ---- oil pan (its own group: it comes off): flange, cooling fins and drain plug ----
   if (!e.verticalShaft) {
     const top = -cc, w = cc * 1.72, bottom = top - d.panH;
-    bin.add(blockMat, box(cc * 2.02, 0.07 * B, len * 0.98, 0.02 * B), 0, top, zc);
-    for (let i = 0; i < 9; i++) bin.add(blockMat, box(0.028 * B, 0.12 * B, len * 0.84, 0.01 * B), (i / 8 - 0.5) * w * 0.86, bottom - 0.02 * B, zc);
+    pan.add(blockMat, box(cc * 2.02, 0.07 * B, len * 0.98, 0.02 * B), 0, top, zc);
+    for (let i = 0; i < 9; i++) pan.add(blockMat, box(0.028 * B, 0.12 * B, len * 0.84, 0.01 * B), (i / 8 - 0.5) * w * 0.86, bottom - 0.02 * B, zc);
     const nb = Math.max(4, Math.round(len / (0.55 * B)));
-    for (let i = 0; i < nb; i++) for (const s of [-1, 1]) bin.add(bolt, new THREE.CylinderGeometry(0.04 * B, 0.04 * B, 0.06 * B, 6), s * cc * 0.96, top - 0.06 * B, zMin + ((i + 0.5) * len) / nb);
-    bin.add(bolt, cylZ(0.07 * B, 0.08 * B, 6), 0, bottom + 0.14 * B, zMax - len * 0.04);
+    for (let i = 0; i < nb; i++) for (const s of [-1, 1]) pan.add(bolt, new THREE.CylinderGeometry(0.04 * B, 0.04 * B, 0.06 * B, 6), s * cc * 0.96, top - 0.06 * B, zMin + ((i + 0.5) * len) / nb);
+    pan.add(bolt, cylZ(0.07 * B, 0.08 * B, 6), 0, bottom + 0.14 * B, zMax - len * 0.04);
   }
   // ---- bellhousing flange round the flywheel ----
   {
@@ -130,7 +134,7 @@ export function buildCastings(d: Dims, ext: ExtMat, blockMat: THREE.MeshStandard
     bin.add(web, new THREE.CylinderGeometry(Ri + 0.03 * B, cc, z - zMax, 48, 1, true).rotateX(Math.PI / 2), 0, 0, (z + zMax) / 2);
     for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; bin.add(bolt, cylZ(0.05 * B, 0.14 * B, 6), Math.cos(a) * (Ro + 0.0 * B), Math.sin(a) * (Ro + 0.0 * B), z); }
   }
-  bin.flush(outer);
+  bin.flush(outer); pan.flush(panGroup);
 }
 
 /** The 917's horizontal fan in its shroud, driven by a vertical shaft off the gear in the middle of the crank. */

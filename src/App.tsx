@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { EnginePreset, InductionConfig, SimState, Tune, ViewOptions } from './types/engine';
 import { ENGINES } from './data/engines';
 import { buildCylinders } from './sim/kinematics';
@@ -6,7 +7,9 @@ import { advance, gearboxOf, newSimState, shiftTo, stepPhysics } from './sim/phy
 import { defaultTune } from './sim/drivetrain';
 import { isTurbo } from './sim/dyno';
 import { emitFrame } from './sim/bus';
-import { EngineAudio, engineVoice } from './audio/engineAudio';
+import { decodeBuild } from './sim/shareBuild';
+import { INSPECT_OFF } from './types/inspect';
+import { EngineAudio, engineVoice, type AudioSource, type ClipInfo } from './audio/engineAudio';
 import EngineViewport3D, { type CameraPreset } from './scene/EngineViewport3D';
 import CylinderCutaway2D from './components/CylinderCutaway2D';
 import FiringOrderPanel from './components/FiringOrderPanel';
@@ -22,21 +25,27 @@ import { MotorCutaway2D, PhasePanel } from './components/MotorPanels';
 import { PHASE_UVW } from './sim/motor';
 import { firePhase } from './sim/rotary';
 import RotaryCutaway2D from './components/RotaryCutaway2D';
+import ToolDrawer from './components/ToolDrawer';
+import InspectPanel, { keepInspect } from './components/InspectPanel';
+import ComparePanel from './components/ComparePanel';
+import CopyBuildLink from './components/CopyBuildLink';
+import AudioSourcePanel from './components/AudioSourcePanel';
 
 const stockInduction = (e: EnginePreset): InductionConfig => ({ kind: e.stockInduction, boostBar: e.stockBoostBar });
 const audio = new EngineAudio();
 
 export default function App() {
-  const [engine, setEngine] = useState<EnginePreset>(ENGINES.find(e => e.id === 'k20c1')!);
+  const [shared] = useState(() => decodeBuild(location.hash));   // opened from a build link
+  const [engine, setEngine] = useState<EnginePreset>(shared?.engine ?? ENGINES.find(e => e.id === 'k20c1')!);
   const cyls = useMemo(() => buildCylinders(engine), [engine]);
-  const [induction, setInduction] = useState<InductionConfig>(() => stockInduction(engine));
+  const [induction, setInduction] = useState<InductionConfig>(() => shared?.induction ?? stockInduction(engine));
   const [view, setView] = useState<ViewOptions>({ mode: 'xray', gas: true, fluids: true, valvetrain: true, piping: true, stand: true, mountFlex: true, block: 0.14 });
   const [activeCyl, setActiveCyl] = useState(0);
   const [camera, setCamera] = useState<{ preset: CameraPreset; nonce: number }>({ preset: 'iso', nonce: 0 });
   const [throttle, setThrottle] = useState(0);
   const [audioOn, setAudioOn] = useState(false);
   const [volume, setVolume] = useState(0.6);
-  const [tune, setTuneState] = useState<Tune>(() => defaultTune(engine));
+  const [tune, setTuneState] = useState<Tune>(() => shared?.tune ?? defaultTune(engine));
   const sim = useRef<SimState>(newSimState(engine));
   const [tele, setTele] = useState<SimState>(() => ({ ...sim.current }));
   const pedal = useRef(false);
@@ -45,6 +54,12 @@ export default function App() {
   const [headZoom, setHeadZoom] = useState(false);
   const [camOverlay, setCamOverlay] = useState(false);
   const [hintOpen, setHintOpen] = useState(true);
+  const [tool, setTool] = useState<'inspect' | 'compare' | 'audio' | null>(null);   // one drawer at a time
+  const drawer = (t: NonNullable<typeof tool>) => ({ open: tool === t, setOpen: (v: boolean) => setTool(v ? t : null) });
+  const [inspect, setInspect] = useState(INSPECT_OFF);
+  const [rival, setRival] = useState<EnginePreset | null>(null);
+  const [audioSource, setAudioSource] = useState<AudioSource>('synth');
+  const [clips, setClips] = useState<ClipInfo[]>([]);
   const setPedal = useCallback((d: boolean) => {
     pedal.current = d; setPedalDown(d);
     if (d) setTimeout(() => setHintOpen(false), 1200);
@@ -66,7 +81,7 @@ export default function App() {
   useEffect(() => {
     let raf = 0, last = performance.now(), teleT = 0;
     const loop = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
       const L = live.current, s = sim.current;
       const target = pedal.current ? 1 : L.throttle;
       s.throttle += (target - s.throttle) * Math.min(1, dt * 10);
@@ -83,7 +98,7 @@ export default function App() {
           regen: s.torqueNm < -1 ? 1 : 0, torque: Math.abs(s.torqueNm) / L.engine.peakNm, vol: L.volume * Math.min(1, 0.4 + s.timeScale),
           bov: s.bovEvent, bovMode: L.tune.flutter ? 1 : 0, knock: s.knock, shiftCut: s.shiftT > 0 ? 1 : 0, shiftPop: s.shiftPop,
           crackleHeat: Math.min(1, Math.max(0, (s.headerC - 300) / 600)), lambda: s.lambda,
-          lope: idleLope(L.engine, L.tune.cam),
+          lope: idleLope(L.engine, L.tune.cam), exAdv: s.exAdv, inAdv: s.inAdv, evLock: s.evLock,
         });
       }
       teleT += dt;
@@ -96,8 +111,8 @@ export default function App() {
 
   // per-engine audio schedule: firing angles in order, each routed to its bank's exhaust
   const pushAudioEngine = useCallback(() => {
-    audio.setEngine(engineVoice(engine, cyls), engine.displacementCc);
-  }, [cyls, engine]);
+    audio.setEngine(engineVoice(engine, cyls, tune.cam), engine.displacementCc);
+  }, [cyls, engine, tune.cam]);
   useEffect(() => { if (audioOn) pushAudioEngine(); }, [audioOn, pushAudioEngine]);
 
   const toggleAudio = async () => {
@@ -109,8 +124,19 @@ export default function App() {
     const prev = sim.current;
     sim.current = { ...newSimState(e), timeScale: prev.timeScale };
     setEngine(e); setInduction(stockInduction(e)); setActiveCyl(0); setThrottle(0); setTune(defaultTune(e));
+    setInspect(v => keepInspect(v, e)); setRival(r => (r === e ? null : r));
     if (!keepCamera) setCamera(c => ({ preset: 'iso', nonce: c.nonce + 1 }));
   };
+  // a build link opened in this tab changes only the hash; a broken one is ignored
+  useEffect(() => {
+    const load = () => {
+      const b = decodeBuild(location.hash);
+      // render at once, as a click does: no frame may see the new sim state with the old engine's views
+      if (b) flushSync(() => { selectEngine(b.engine); setInduction(b.induction); setTune(b.tune); });
+    };
+    addEventListener('hashchange', load);
+    return () => removeEventListener('hashchange', load);
+  }, []);
   const pick = (i: number) => { setActiveCyl(i); sim.current.activeCyl = i; };
 
   // keyboard: hold Space for full throttle, ↑/↓ nudge the throttle, P pause, . step
@@ -118,6 +144,8 @@ export default function App() {
     const down = (ev: KeyboardEvent) => {
       const el = ev.target as HTMLInputElement;
       if (el.tagName === 'SELECT' || (el.type === 'range' && ev.code.startsWith('Arrow'))) return;
+      // typing in a box is not a shortcut, and Space is the only key that ticks a focused checkbox
+      if (el.matches?.('input:not([type=range], [type=checkbox])') || (ev.code === 'Space' && el.matches?.('[type=checkbox]:focus-visible'))) return;
       if (ev.code === 'Space') { if (!ev.repeat) setPedal(true); ev.preventDefault(); }
       if (ev.code === 'ArrowUp') setThrottle(t => Math.min(1, t + 0.05));
       if (ev.code === 'ArrowDown') setThrottle(t => Math.max(0, t - 0.05));
@@ -185,11 +213,21 @@ export default function App() {
         <dl className="specs">
           {specs.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
         </dl>
+        <div className="tools">
+          <ToolDrawer label="Compare" title="Compare engines" active={!!rival} {...drawer('compare')}>
+            <ComparePanel engine={e} rival={rival} setRival={r => { setRival(r); if (r) setLab(false); }} />
+          </ToolDrawer>
+          <ToolDrawer label="Sound source" title="Sound source" active={audioSource === 'clip'} {...drawer('audio')}>
+            <AudioSourcePanel engine={e} source={audioSource} setSource={s => { audio.setSource(s); setAudioSource(s); }} clips={clips} onClips={setClips}
+              addClip={(f, rpm) => audio.addClip(f, rpm)} removeClip={i => audio.removeClip(i)} setClipRpm={(i, rpm) => audio.setClipRpm(i, rpm)} />
+          </ToolDrawer>
+          <CopyBuildLink engine={e} induction={induction} tune={tune} />
+        </div>
       </header>
 
       <main>
         <div className="panel view3d">
-          <EngineViewport3D engine={e} cyls={cyls} induction={induction} view={view} activeCyl={activeCyl} camera={camera} onPickCylinder={pick} />
+          <EngineViewport3D engine={e} cyls={cyls} induction={induction} view={view} activeCyl={activeCyl} camera={camera} inspect={inspect} onPickCylinder={pick} />
           <div className="vp-top">
             {e.electric ? (
               <div className="overlay-legend" aria-label="Phase colours">
@@ -211,6 +249,7 @@ export default function App() {
                   ...(e.cam ? [['cam', 'Cams'] as [CameraPreset, string]] : e.electric?.gears ? [['cam', 'Gearset'] as [CameraPreset, string]] : e.electric?.rotor === 'eesm' ? [['cam', 'Rings'] as [CameraPreset, string]] : [])]} />
             </div>
           </div>
+          <ToolDrawer label="Inspect" title="Inspect" {...drawer('inspect')}><InspectPanel engine={e} value={inspect} onChange={setInspect} /></ToolDrawer>
           {hintOpen && (
             <div className="hint" role="note">
               <p>Hold <kbd className="kbd-desk">Space</kbd><span className="kbd-desk"> or </span>the pedal to {e.electric ? e.electric.rotor === 'eesm' ? 'accelerate. Let go to coast, hold B to regen.' : 'accelerate. Let go to regen-brake.' : e.rotary ? 'rev. Q / E shift gears.' : 'rev. Tap any cylinder to inspect it.'}</p>
@@ -273,8 +312,8 @@ export default function App() {
             </>
           )}
           {!showLab && <div className="panel dyno">
-            <div className="panel-h"><BrandLogo engine={e} size={18} /><h2>Dyno</h2><span>{e.electric ? (e.electric.front ? 'both motors, against rear rotor speed' : 'motor shaft, before the 9:1 gear') : `${e.name}, dashed line is stock`}</span></div>
-            <DynoChart engine={e} induction={induction} cam={tune.cam} />
+            <div className="panel-h"><BrandLogo engine={e} size={18} /><h2>Dyno</h2><span>{rival ? `${e.name}, dashed line is ${rival.name}` : e.electric ? (e.electric.front ? 'both motors, against rear rotor speed' : 'motor shaft, before the 9:1 gear') : `${e.name}, dashed line is stock`}</span></div>
+            <DynoChart engine={e} induction={induction} cam={tune.cam} rival={rival} />
           </div>}
         </div>
       </main>

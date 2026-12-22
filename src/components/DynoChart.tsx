@@ -3,18 +3,19 @@ import type { CamLab, EnginePreset, InductionConfig } from '../types/engine';
 import { isTurbo, sweep, type DynoCurve } from '../sim/dyno';
 import { FONT, useCanvas } from './useCanvas';
 
-interface Props { engine: EnginePreset; induction: InductionConfig; cam: CamLab }
+interface Props { engine: EnginePreset; induction: InductionConfig; cam: CamLab; rival?: EnginePreset | null }
 
-/** Stock (dashed) vs current setup (solid): HP, Nm, boost vs RPM, with a live cursor at the current RPM. */
-export default function DynoChart({ engine: e, induction, cam }: Props) {
+/** Stock, or the rival engine when one is picked, (dashed) vs current setup (solid): HP, Nm, boost vs RPM, with a live cursor at the current RPM. */
+export default function DynoChart({ engine: e, induction, cam, rival }: Props) {
   const stock = useMemo(() => sweep(e, null), [e]);
   const cur = useMemo(() => sweep(e, induction, 120, cam), [e, induction, cam]);
+  const foe = useMemo(() => (rival ? sweep(rival, null) : null), [rival]);
   const ref = useCanvas((g, w, h, s) => {
     // dyno-sheet layout: torque on the left axis, power on the right, boost as a band along the bottom
     const pl = 40, pr = 40, pt = 14, pb = 22;
     const W = w - pl - pr, H = h - pt - pb;
-    const rpmMin = Math.floor(stock.rpm[0] / 500) * 500, rpmMax = e.redline;
-    const nmMax = niceMax(Math.max(cur.maxNm, stock.maxNm) * 1.12), hpMax = niceMax(Math.max(cur.maxHp, stock.maxHp) * 1.12);
+    const rpmMin = Math.floor(Math.min(stock.rpm[0], foe?.rpm[0] ?? Infinity) / 500) * 500, rpmMax = Math.max(e.redline, rival?.redline ?? 0);
+    const nmMax = niceMax(Math.max(cur.maxNm, stock.maxNm, foe?.maxNm ?? 0) * 1.12), hpMax = niceMax(Math.max(cur.maxHp, stock.maxHp, foe?.maxHp ?? 0) * 1.12);
     const bPeak = Math.max(...cur.boost, ...stock.boost);
     const bH = bPeak > 0.01 ? H * 0.22 : 0, bMax = Math.max(0.5, Math.ceil(bPeak * 2) / 2);
     const X = (r: number) => pl + ((r - rpmMin) / (rpmMax - rpmMin)) * W;
@@ -35,7 +36,7 @@ export default function DynoChart({ engine: e, induction, cam }: Props) {
       g.fillText(`${r / 1000}k`, X(r), h - 7);
     }
     // redline zone
-    g.fillStyle = 'rgba(229,50,45,0.10)'; g.fillRect(X(rpmMax * 0.97), pt, X(rpmMax) - X(rpmMax * 0.97), H);
+    g.fillStyle = 'rgba(229,50,45,0.10)'; g.fillRect(X(e.redline * 0.97), pt, X(e.redline) - X(e.redline * 0.97), H);
     // boost band
     if (bH) {
       g.fillStyle = 'rgba(232,121,249,0.10)'; g.beginPath(); g.moveTo(X(cur.rpm[0]), pt + H);
@@ -50,7 +51,8 @@ export default function DynoChart({ engine: e, induction, cam }: Props) {
       g.stroke(); g.setLineDash([]);
     };
     const changed = cur !== stock && (Math.abs(cur.maxHp - stock.maxHp) > 1 || Math.abs(cur.maxNm - stock.maxNm) > 1);
-    if (changed) { line(stock, YN, 'nm', '#F59E0B88', true); line(stock, YP, 'hp', '#F2F2F088', true); }
+    if (foe) { line(foe, YN, 'nm', '#F59E0BB0', true); line(foe, YP, 'hp', '#F2F2F0B0', true); }
+    else if (changed) { line(stock, YN, 'nm', '#F59E0B88', true); line(stock, YP, 'hp', '#F2F2F088', true); }
     if (bH) line(cur, YB, 'boost', '#E879F9', false, 1.5);
     line(cur, YN, 'nm', '#F59E0B', false); line(cur, YP, 'hp', '#F2F2F0', false, 2.4);
     // peak markers

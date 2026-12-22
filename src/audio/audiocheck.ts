@@ -1,0 +1,231 @@
+// Run: node --experimental-strip-types src/audio/audiocheck.ts — renders the real worklet offline and asserts what can be measured.
+// It cannot tell whether an engine sounds right: that needs ears. Add --expose-gc to measure allocations. `--trim` prints the loudness table for voicing.ts instead.
+import { ENGINES } from '../data/engines.ts';
+import { buildCylinders } from '../sim/kinematics.ts';
+import { boostAt, isTurbo } from '../sim/dyno.ts';
+import { STOCK_LAB, idleLope } from '../sim/valvetrain.ts';
+import type { CamLab, EnginePreset } from '../types/engine.ts';
+import { EngineAudio, engineVoice, type AudioParams } from './engineAudio.ts';
+import type { ClipData } from './sampleEngine.ts';
+
+const FS = 48000, BLOCK = 128, G = globalThis as any;
+interface Proc { port: { onmessage(ev: { data: unknown }): void }; process(i: unknown[], o: Float32Array[][]): boolean; ang: number; v: { id: string } }
+let Engine!: new () => Proc;
+G.sampleRate = FS;
+G.AudioWorkletProcessor = class { port = { onmessage: null }; };
+G.registerProcessor = (_name: string, c: new () => Proc) => { Engine = c; };
+const worklet = '../../public/engineWorkletV3.js';
+await import(worklet);
+
+let fails = 0;
+const check = (ok: boolean, msg: string) => { if (!ok) { fails++; console.error('FAIL', msg); } };
+const get = (id: string) => ENGINES.find(e => e.id === id) ?? (() => { throw new Error(`no engine ${id}`); })();
+
+// ---------------------------------------------------------------- rendering
+/** The controls App.tsx would send for an engine held at one rpm. */
+function params(e: EnginePreset, rpm: number, throttle: number, more: Partial<AudioParams> = {}): Partial<AudioParams> {
+  const turbo = isTurbo(e.stockInduction), ind = { kind: e.stockInduction, boostBar: e.stockBoostBar };
+  const boostBar = e.electric ? 0 : boostAt(e, ind, rpm) * throttle ** 1.5;
+  return {
+    targetRpm: rpm, throttle, load: Math.max(throttle, 0.1), boostBar, turbo: turbo ? 1 : 0, turboSpeed: turbo ? boostBar / Math.max(0.4, e.stockBoostBar) : 0,
+    scType: ({ 'roots-sc': 1, 'centrifugal-sc': 2, 'twin-screw-sc': 3 } as Record<string, number>)[e.stockInduction] ?? 0, scLevel: e.stockBoostBar,
+    exhaustMode: 0, uelEnabled: 0, vtec: 0, vol: 0.6, bov: 0, bovMode: 0, knock: 0, shiftCut: 0, shiftPop: 0, revLimiterCut: 0, crackleHeat: 0.5, lambda: 1,
+    torque: e.electric ? throttle : 0, lope: idleLope(e, STOCK_LAB), ...more,
+  };
+}
+const send = (p: Proc, d: unknown) => p.port.onmessage({ data: d });
+function run(p: Proc, seconds: number) {
+  const n = Math.round((seconds * FS) / BLOCK), L = new Float32Array(n * BLOCK), R = new Float32Array(n * BLOCK);
+  for (let b = 0; b < n; b++) p.process([], [[L.subarray(b * BLOCK, (b + 1) * BLOCK), R.subarray(b * BLOCK, (b + 1) * BLOCK)]]);
+  return { L, R };
+}
+const start = (e: EnginePreset, d: Partial<AudioParams>, cam?: CamLab) => {
+  const p = new Engine(); send(p, d); send(p, { voice: engineVoice(e, buildCylinders(e), cam) }); return p;
+};
+/** Two seconds once everything has settled. */
+const render = (e: EnginePreset, d: Partial<AudioParams>, cam?: CamLab) => { const p = start(e, d, cam); run(p, 0.7); return run(p, 2).L; };
+
+// ---------------------------------------------------------------- measuring
+const N = 65536, HZ = FS / N;
+/** Hann-windowed power spectrum, bin width 0.73 Hz. */
+function spectrum(x: Float32Array) {
+  const re = new Float64Array(N), im = new Float64Array(N);
+  for (let i = 0, bits = 16; i < N; i++) { let j = 0; for (let b = 0; b < bits; b++) j |= ((i >> b) & 1) << (bits - 1 - b); re[j] = x[i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N)); }
+  for (let len = 2; len <= N; len *= 2) for (let k = 0; k < len / 2; k++) {
+    const c = Math.cos((2 * Math.PI * k) / len), s = -Math.sin((2 * Math.PI * k) / len);
+    for (let i = k; i < N; i += len) { const j = i + len / 2, a = re[j] * c - im[j] * s, b = re[j] * s + im[j] * c; re[j] = re[i] - a; im[j] = im[i] - b; re[i] += a; im[i] += b; }
+  }
+  return Float64Array.from({ length: N / 2 }, (_, i) => re[i] ** 2 + im[i] ** 2);
+}
+const band = (S: Float64Array, lo: number, hi: number) => { let s = 0; for (let i = Math.max(1, Math.round(lo / HZ)); i <= hi / HZ && i < S.length; i++) s += S[i]; return s; };
+/** dB of a line at f over the mean level of its neighbourhood, a few Hz to either side. */
+const lineDb = (S: Float64Array, f: number, w = 2.5) => 10 * Math.log10(band(S, f - w, f + w) / ((band(S, f - 5 * w, f - 2 * w) + band(S, f + 2 * w, f + 5 * w)) / 6 * 5));
+/** Spectral shape in third-octave-like bands, normalised, for comparing two renders regardless of loudness. */
+const shapeOf = (S: Float64Array) => { const b = Array.from({ length: 24 }, (_, i) => band(S, 40 * 2 ** (i / 3), 40 * 2 ** ((i + 1) / 3))), t = b.reduce((a, c) => a + c, 0); return b.map(x => 10 * Math.log10(x / t + 1e-5)); };
+const shapeDiff = (a: number[], b: number[]) => Math.sqrt(a.reduce((s, x, i) => s + (x - b[i]) ** 2, 0) / a.length);
+const rms = (x: Float32Array) => { let s = 0; for (const v of x) s += v * v; return Math.sqrt(s / x.length); };
+const peak = (x: Float32Array) => { let m = 0; for (const v of x) m = Math.max(m, Math.abs(v)); return m; };
+const centroid = (S: Float64Array) => { let a = 0, b = 0; for (let i = 1; i < S.length; i++) { a += S[i] * i * HZ; b += S[i]; } return a / b; };
+/** Loudness-ish level: rms with the ear's insensitivity under ~200 Hz. */
+const loud = (x: Float32Array) => { const S = spectrum(x); let s = 0; for (let i = 1; i < S.length; i++) { const f = i * HZ; s += S[i] * (f * f) / (f * f + 200 * 200); } return Math.sqrt(s) / N; };
+/** Share of the amplitude that is not on a line of the 720° cycle (noise and cycle-to-cycle variation), 60 Hz – 5 kHz. */
+const noiseShare = (S: Float64Array, rpm: number) => { let on = 0, off = 0; const f0 = rpm / 120; for (let i = Math.round(60 / HZ); i < 5000 / HZ; i++) { const o = (i * HZ) / f0; if (Math.abs(o - Math.round(o)) * f0 < 3) on += S[i]; else off += S[i]; } return Math.sqrt(off / (on + off)); };
+
+const all = ENGINES.flatMap(x => x.eras ?? [x]);
+const argv: string[] = G.process.argv;
+if (argv.includes('--trim')) {
+  for (const e of ENGINES) {
+    const rpm = e.electric ? e.electric.maxRpm / 2 : e.redline * 0.7, V = { ...engineVoice(e, buildCylinders(e)), trim: 1 };
+    let t = 1;
+    for (let i = 0; i < 6; i++) { const p = new Engine(); send(p, params(e, rpm, 1)); send(p, { voice: { ...V, trim: t } }); run(p, 0.7); t *= (0.045 / loud(run(p, 2).L)) ** 1.1; }
+    console.log(`  ${/^\d/.test(e.id) ? `'${e.id}'` : e.id}: ${t.toFixed(2)},`);
+  }
+} else {
+  // ---------------------------------------------------------------- schedules
+  const firing = (id: string) => engineVoice(get(id), buildCylinders(get(id))).firing.join();
+  check(firing('13brew') === '0,180,360,540', `13B fires ${firing('13brew')}`);
+  check(firing('r26b') === '0,90,180,270,360,450,540,630', `R26B fires ${firing('r26b')}`);
+  check(firing('yz250') === '0,360', `YZ250 fires ${firing('yz250')}`);
+  check(firing('m8114') === '0,315', `Harley fires ${firing('m8114')}`);
+
+  // ---------------------------------------------------------------- every engine at idle, mid and redline
+  for (const e of all) {
+    const top = e.electric?.maxRpm ?? e.redline;
+    for (const [what, rpm, thr] of [['idle', e.electric ? 1000 : e.idle, e.electric ? 0.3 : 0], ['mid', top * 0.6, 0.6], ['redline', top * 0.97, 1]] as const) for (const mode of [0, 2]) {
+      const x = render(e, params(e, rpm, thr, { exhaustMode: mode, vtec: e.vtec && what === 'redline' ? 1 : 0 })), n = `${e.id} ${what} mode ${mode}`, S = spectrum(x), r = rms(x);
+      check(x.every(Number.isFinite), `${n}: not finite`);
+      check(r > 0.004, `${n}: silent (rms ${r.toFixed(4)})`);
+      let hot = 0; for (const v of x) if (Math.abs(v) > 0.87) hot++;
+      check(peak(x) < 0.91 && hot / x.length < 0.002, `${n}: clips (${((hot / x.length) * 100).toFixed(2)} % of samples)`);
+      if (!e.electric) {
+        // the strongest of the firing frequency's first harmonics stands clear of what surrounds it (odd-fire engines repeat every second firing)
+        const nF = engineVoice(e, buildCylinders(e)).n, f = (rpm * nF) / 120, w = Math.min(2.5, rpm / 120 / 6), db = Math.max(...(e.firingIntervals ? [0.5, 1, 1.5, 2] : [1, 2, 3]).map(h => lineDb(S, f * h, w)));
+        check(db > (what === 'idle' ? 3 : 8), `${n}: firing frequency ${f.toFixed(0)} Hz only ${db.toFixed(1)} dB over its surroundings`);
+      }
+      if (argv.includes('--table')) console.log(e.id.padEnd(10), what.padEnd(8), mode, 'rms', r.toFixed(3), 'peak', peak(x).toFixed(2), 'centroid', centroid(S).toFixed(0).padStart(5), 'noise', noiseShare(S, rpm).toFixed(2),
+        'bands <150/600/2.4k/up %', [[20, 150], [150, 600], [600, 2400], [2400, 20000]].map(([a, b]) => ((100 * band(S, a, b)) / band(S, 20, 20000)).toFixed(0)).join('/'));
+    }
+  }
+
+  // ---------------------------------------------------------------- the cam is audible
+  const k20 = get('k20c1'), dB = (r: number) => 20 * Math.log10(r), spec = (e: EnginePreset, d: Partial<AudioParams>, cam?: CamLab) => shapeOf(spectrum(render(e, d, cam)));
+  /** Level (dB) of each engine order up to 4 kHz, averaged over 4 s; jet and turbo noise off, so the pulses themselves are compared. */
+  const ordersOf = (e: EnginePreset, d: Partial<AudioParams>, cam?: CamLab) => {
+    const p = new Engine(); send(p, d); send(p, { voice: { ...engineVoice(e, buildCylinders(e), cam), noise: 0, whistle: 0 } });
+    const f = d.targetRpm! / 120 * (e.firingIntervals ? 1 : engineVoice(e, buildCylinders(e)).n), S = [0, 1, 2].map(() => (run(p, 0.7), spectrum(run(p, 1.4).L)));
+    return Array.from({ length: Math.floor(4000 / f) }, (_, h) => 10 * Math.log10(S.reduce((s, x) => s + band(x, f * (h + 1) - 3, f * (h + 1) + 3), 0)));
+  };
+  // the same render twice differs by its random cycles only; a real change has to beat that by a wide margin and be big enough to hear
+  const differs = (e: EnginePreset, d: Partial<AudioParams>, more: Partial<AudioParams>, cam: CamLab | undefined, name: string, min = 1.5) => {
+    const a = ordersOf(e, d), again = shapeDiff(a, ordersOf(e, d)), diff = shapeDiff(a, ordersOf(e, { ...d, ...more }, cam));
+    if (argv.includes('--table')) console.log(`${e.id} ${name}: ${diff.toFixed(1)} dB per order (repeat ${again.toFixed(1)})`);
+    check(diff > Math.max(min, 2 * again), `${e.id}: ${name} changes the orders by only ${diff.toFixed(2)} dB (repeat ${again.toFixed(2)})`);
+  };
+  differs(k20, params(k20, 5000, 1), { vtec: 1 }, undefined, 'VTEC', 3);
+  differs(k20, params(k20, 5000, 1), {}, { ...STOCK_LAB, exDur: 24 }, 'exhaust duration');
+  differs(k20, params(k20, 5000, 1), {}, { ...STOCK_LAB, lift: 1.15 }, 'lift');
+  const s58 = get('s58');
+  differs(s58, params(s58, 4000, 1), { exAdv: -60 }, undefined, 'VANOS');
+  for (const id of ['ls3', 's85']) differs(get(id), params(get(id), 4000, 1), {}, { ...STOCK_LAB, exDur: 24 }, 'exhaust duration');
+
+  // ---------------------------------------------------------------- signatures
+  const dfv = get('dfv'), dv = engineVoice(dfv, buildCylinders(dfv));
+  check(lineDb(spectrum(render(dfv, params(dfv, 9000, 0.6))), 150 * dv.gearTeeth!) > 10, 'DFV gear whine stands out');
+  const hc = get('hellcat'), scream = (sc: number) => lineDb(spectrum(render(hc, params(hc, 5500, 1, { scType: sc }))), (5500 / 60) * 7.08 * 2, 1.5);
+  check(scream(3) > scream(0) + 6, 'twin-screw scream stands out');
+  check(lineDb(spectrum(render(get('s85'), params(get('s85'), 6000, 1))), 250) > 12, 'S85 carries its 2.5-order sideband');
+  check(lineDb(spectrum(render(get('ea855'), params(get('ea855'), 4000, 1))), 100) > 12, 'Audi five carries its 1.5-order warble');
+
+  // ---------------------------------------------------------------- electric
+  const i4 = get('i4m50'), tay = get('taycan'), ev = (rpm: number, evMode: 0 | 1 | 2) => rms(render(i4, params(i4, rpm, 1, { evMode })));
+  check(ev(2000, 2) < 0.002, `Eco Pro at town speed is silent (${ev(2000, 2).toFixed(4)})`);
+  check(ev(9000, 2) < 0.35 * ev(9000, 0), 'Eco Pro at speed leaves road noise only');
+  check(shapeDiff(spec(i4, params(i4, 6000, 1, { evMode: 0 })), spec(i4, params(i4, 6000, 1, { evMode: 1 }))) > 3, 'Sport differs from Comfort');
+  // same road speed either side of the shift: the rotor tone halves, the final drive's stays
+  const tone = (rpm: number, lock: number, f: number) => lineDb(spectrum(render(tay, params(tay, rpm, 1, { evLock: lock }))), f), fe = (rpm: number) => (rpm / 60) * (tay.electric!.poles / 2) * 3;
+  check(tone(10000, 0, fe(10000)) > 15 && tone(5000, 1, fe(5000)) > 15 && tone(5000, 1, fe(10000) * 1.013) < 10, 'Taycan rotor whine drops an octave in the 1–2 shift');
+
+  // ---------------------------------------------------------------- no clicks, no gaps
+  /** Largest second difference: a step or a kink stands out, smooth sound does not. */
+  const kink = (x: Float32Array) => { let m = 0; for (let i = 2; i < x.length; i++) m = Math.max(m, Math.abs(x[i] - 2 * x[i - 1] + x[i - 2])); return m; };
+  const join = (xs: Float32Array[]) => { const o = new Float32Array(xs.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of xs) { o.set(x, i); i += x.length; } return o; };
+  const ls3 = get('ls3'), voice = (e: EnginePreset, cam?: CamLab) => ({ voice: engineVoice(e, buildCylinders(e), cam) });
+  {
+    const p = start(ls3, params(ls3, 2500, 0.5)); run(p, 1); const before = kink(run(p, 1).L), xs: Float32Array[] = [];
+    // eight presets in 0.2 s, faster than a fade: only the last one may remain
+    for (const id of ['w16', 'ls3', 'm8114', 'vr38', 'ls3', 'w16', 'm8114', 'ls3']) { const e = get(id); send(p, params(e, 2500, 0.5)); send(p, voice(e)); xs.push(run(p, 0.025).L); }
+    xs.push(run(p, 0.5).L);
+    check(kink(join(xs)) < 1.8 * before, `switching presets clicks (${kink(join(xs)).toFixed(4)} against ${before.toFixed(4)})`);
+    check(p.v.id.startsWith('ls3'), 'the last preset chosen wins');
+    send(p, voice(get('w16'))); const swap = run(p, 0.05).L;
+    let quiet = 1; for (let i = 0; i + 48 < swap.length; i += 48) quiet = Math.min(quiet, peak(swap.subarray(i, i + 48)));
+    check(quiet < 0.02, 'an engine change passes through silence');
+  }
+  {
+    const p = start(ls3, params(ls3, 3000, 0.7)); run(p, 1); const ref = run(p, 1).L; let low = 1; const xs: Float32Array[] = [];
+    for (let i = 0; i < 10; i++) { send(p, voice(ls3, { ...STOCK_LAB, exDur: i * 2 })); const x = run(p, 0.08).L; low = Math.min(low, rms(x)); xs.push(x); }
+    check(low > 0.4 * rms(ref) && kink(join(xs)) < 1.8 * kink(ref), 'dragging a cam slider neither mutes nor clicks');
+  }
+
+  // ---------------------------------------------------------------- frame timing, limiter
+  {
+    // the page reports the crank angle at 60 Hz with ±4 ms of jitter; the audio's own speed must stay steady and its phase must stay near
+    for (const rpm of [800, 7000]) {
+      const p = start(k20, params(k20, rpm, 0.5)); run(p, 0.5); let t = 0, worst = 0, off = 0; const th0 = p.ang;
+      for (let i = 0; i < 240; i++) {
+        send(p, { theta: (((th0 + (t + (Math.random() - 0.5) * 0.008) * rpm * 6) % 720) + 720) % 720 });
+        const a = p.ang; run(p, 0.016); const got = (((p.ang - a) % 720) + 720) % 720, dt = 6 * BLOCK / FS, want = (rpm * 6 * dt) % 720;
+        worst = Math.max(worst, Math.abs(((got - want + 1080) % 720) - 360) / (rpm * 6 * dt)); t += dt;
+        off = ((p.ang - (th0 + t * rpm * 6)) % 720 + 1080) % 720 - 360;
+      }
+      check(worst < 0.03, `frame jitter bends the pitch by ${(worst * 100).toFixed(1)} % at ${rpm} rpm`);
+      check(Math.abs(off) < 40, `audio crank drifts ${off.toFixed(0)}° from the page's at ${rpm} rpm`);
+    }
+    const p = start(k20, params(k20, 6900, 1)); run(p, 1); const full = rms(run(p, 1).L); send(p, { revLimiterCut: 1 }); run(p, 0.2);
+    check(dB(rms(run(p, 1).L) / full) < -3, 'the limiter cuts'); send(p, { shiftCut: 1 }); run(p, 0.15); const cut = dB(rms(run(p, 0.1).L) / full); check(cut < -6, `a shift cuts by only ${-cut.toFixed(1)} dB`);
+  }
+
+  // ---------------------------------------------------------------- the user's clips
+  {
+    // a "recording" with a known tone: 100 Hz at 3000 rpm has to play at 150 Hz at 4500, steady through the grain joins
+    const clip = (rpm: number, hz: number): ClipData => ({ rpm, fs: FS, data: Float32Array.from({ length: FS * 2 }, (_, i) => 0.28 * Math.sin((2 * Math.PI * hz * i) / FS)) });
+    const p = start(k20, params(k20, 4500, 1, { turbo: 0, turboSpeed: 0, boostBar: 0 })); send(p, { clips: [clip(3000, 100)] }); send(p, { src: 1 }); run(p, 1);
+    const x = run(p, 2).L, S = spectrum(x); check(band(S, 145, 155) > 0.9 * band(S, 20, 20000), 'clip pitch follows rpm and replaces the synth');
+    let lo = 1, hi = 0; for (let i = 0; i + 4800 < x.length; i += 4800) { const r = rms(x.subarray(i, i + 4800)); lo = Math.min(lo, r); hi = Math.max(hi, r); }
+    check(lo > 0.6 * hi, `granular playheads keep a steady level (${lo.toFixed(3)}–${hi.toFixed(3)})`);
+    send(p, { clips: [clip(3000, 100), clip(6000, 200)] }); run(p, 0.5); const two = spectrum(run(p, 2).L); check(band(two, 145, 155) > 0.9 * band(two, 20, 20000), 'two clips cross-fade at one pitch');
+    const r0 = rms(run(p, 0.5).L); send(p, { revLimiterCut: 1 }); run(p, 0.2); check(rms(run(p, 0.5).L) < 0.8 * r0, 'the limiter cuts a clip too');
+    send(p, { revLimiterCut: 0, load: 0, throttle: 0, targetRpm: 0 }); run(p, 2); const still = rms(run(p, 0.3).L);
+    send(p, { bov: 0 }); send(p, { bov: 1 }); check(rms(run(p, 0.1).L) > still + 0.005, 'the blow-off valve plays over a clip');
+    const q = start(k20, params(k20, 3000, 1)); send(q, { src: 1 }); run(q, 1); check(rms(run(q, 0.5).L) > 0.01, 'clip mode without clips falls back to the synth');
+  }
+  {
+    // the public API, before any audio context exists; decoding itself is the browser's
+    G.OfflineAudioContext = class { async decodeAudioData(b: ArrayBuffer) { if (b.byteLength < 8) throw new Error('bad'); return { duration: 2, length: 96000, sampleRate: 48000, numberOfChannels: 2, getChannelData: () => new Float32Array(96000).fill(0.1) }; } };
+    const a = new EngineAudio(), f = (n: string, bytes = 64) => new File([new Uint8Array(bytes)], n), fails = async (p: Promise<unknown>, re: RegExp) => { try { await p; return false; } catch (err) { return err instanceof Error && re.test(err.message); } };
+    a.setSource('clip');
+    check((await a.addClip(f('a.wav'), 3000))[0].baseRpm === 3000, 'a clip can be added before the sound is on');
+    for (const r of [0, -1, NaN, Infinity]) check(await fails(a.addClip(f('x.wav'), r), /rpm/), `base rpm ${r} is refused`);
+    check(await fails(a.addClip(f('notes.txt', 2), 900), /notes\.txt/), 'an undecodable file is refused by name');
+    const late = await Promise.allSettled([a.addClip(f('b.wav'), 900), a.addClip(f('c.wav'), 6000), a.addClip(f('d.wav'), 7000)]);
+    check(late.filter(r => r.status === 'fulfilled').length === 2 && a.setClipRpm(0, 3100).length === 3, 'never more than three clips, even when dropped together');
+    let bad = false; try { a.setClipRpm(0, NaN); } catch { bad = true; } check(bad, 'a bad rpm edit is refused');
+    check(a.removeClip(1).map(c => c.name).join() === 'a.wav,' + (late[0].status === 'fulfilled' && late[1].status === 'fulfilled' ? 'c.wav' : 'd.wav') && a.setClipRpm(0, 3100)[0].baseRpm === 3100, 'clips can be edited and removed');
+  }
+
+  // ---------------------------------------------------------------- cost
+  for (const id of ['w16', 'r26b', 'taycan']) {
+    const e = get(id), p = start(e, params(e, (e.electric?.maxRpm ?? e.redline) * 0.95, 1)), out = [[new Float32Array(BLOCK), new Float32Array(BLOCK)]], go = (n: number) => { for (let b = 0; b < n; b++) p.process(out, out); };
+    go(4000); const t = performance.now(); go(3750); const x = 10000 / (performance.now() - t); // 10 s of sound
+    check(x > 8, `${id} renders at only ${x.toFixed(1)}× real time`);
+    console.log(`${id}: ${x.toFixed(0)}× real time`);
+    if (G.gc) {
+      // short runs straight after a collection, so nothing is collected in between and hides what was allocated
+      const heap = () => G.process.memoryUsage().heapUsed as number; let sum = 0;
+      for (let i = 0; i < 40; i++) { G.gc(); const h = heap(); go(20); sum += heap() - h; }
+      const per = sum / 800; check(per < 200, `${id}: process() allocates ${per.toFixed(0)} bytes a block`); console.log(`${id}: ${per.toFixed(0)} heap bytes per block`);
+    }
+  }
+}
+if (fails) throw new Error(`${fails} audiocheck failures`);
+if (!argv.includes('--trim')) console.log(`audiocheck OK (${all.length} engines measured, none listened to)`);

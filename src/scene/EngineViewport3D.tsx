@@ -3,9 +3,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { CylinderGeom, EnginePreset, InductionConfig, SimState, ViewOptions } from '../types/engine';
+import type { InspectOptions } from '../types/inspect';
 import { buildEngine3D, type EngineRig } from './buildEngine3D';
 import { buildMotor3D } from './buildMotor3D';
 import { buildRotary3D } from './buildRotary3D';
+import { createClipPlane } from './clipPlane';
+import { createExplodedView } from './explodedView';
 import { loadParts } from './parts';
 import { onFrame } from '../sim/bus';
 import { newMount, stepMount } from '../sim/mounts';
@@ -31,20 +34,21 @@ function puffTexture(inner: string, outer: string) {
 export type CameraPreset = 'iso' | 'front' | 'side' | 'top' | 'cyl' | 'cam';
 
 interface Props {
-  engine: EnginePreset; cyls: CylinderGeom[]; induction: InductionConfig; view: ViewOptions;
+  engine: EnginePreset; cyls: CylinderGeom[]; induction: InductionConfig; view: ViewOptions; inspect: InspectOptions;
   activeCyl: number; camera: { preset: CameraPreset; nonce: number };
   onPickCylinder(i: number): void;
 }
 
-export default function EngineViewport3D({ engine, cyls, induction, view, activeCyl, camera, onPickCylinder }: Props) {
+export default function EngineViewport3D({ engine, cyls, induction, view, inspect, activeCyl, camera, onPickCylinder }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; controls: OrbitControls;
     rig?: EngineRig; fly?: { pos: THREE.Vector3; target: THREE.Vector3 };
+    explode: ReturnType<typeof createExplodedView>; clip: ReturnType<typeof createClipPlane>;
     mount: THREE.Group; fx: THREE.Group; flames: THREE.Sprite[]; soot: THREE.Sprite[];
   } | null>(null);
-  const liveRef = useRef({ engine, cyls, view });
-  liveRef.current = { engine, cyls, view };
+  const liveRef = useRef({ engine, cyls, view, inspect });
+  liveRef.current = { engine, cyls, view, inspect };
   const pickRef = useRef(onPickCylinder);
   pickRef.current = onPickCylinder;
 
@@ -64,7 +68,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, active
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
     scene.environmentIntensity = 0.55;
-    scene.fog = new THREE.Fog(0x080808, 14, 34);
+    const fog = scene.fog = new THREE.Fog(0x080808, 14, 34);
     const cam = new THREE.PerspectiveCamera(38, 1, 0.05, 200);
     cam.position.set(6, 4, 7);
     const controls = new OrbitControls(cam, renderer.domElement);
@@ -85,7 +89,8 @@ export default function EngineViewport3D({ engine, cyls, induction, view, active
     scene.add(mount, fx);
     const flameMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(255,244,224,1)', 'rgba(255,107,26,0)'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
     const sootMat = new THREE.SpriteMaterial({ map: puffTexture('rgba(18,18,18,0.9)', 'rgba(18,18,18,0)'), depthWrite: false, transparent: true });
-    ctx.current = { renderer, scene, cam, controls, mount, fx, flames: [], soot: [] };
+    const explode = createExplodedView(mount), clip = createClipPlane(mount, renderer, [explode.material]);
+    ctx.current = { renderer, scene, cam, controls, explode, clip, mount, fx, flames: [], soot: [] };
     const mnt = newMount();
 
     const ro = new ResizeObserver(() => {
@@ -105,7 +110,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, active
       const rc = renderer.domElement.getBoundingClientRect();
       ndc.set(((ev.clientX - rc.left) / rc.width) * 2 - 1, -((ev.clientY - rc.top) / rc.height) * 2 + 1);
       ray.setFromCamera(ndc, cam);
-      const hit = ray.intersectObjects(ctx.current.rig.pickables, false)[0];
+      const hit = ray.intersectObjects(ctx.current.rig.pickables, false).find(h => !clip.hides(h));
       if (hit) pickRef.current(hit.object.userData.cyl);
     };
     renderer.domElement.addEventListener('pointerdown', onDown);
@@ -113,12 +118,14 @@ export default function EngineViewport3D({ engine, cyls, induction, view, active
 
     const off = onFrame((s: SimState, dt: number) => {
       const c = ctx.current!, L = liveRef.current;
-      c.rig?.update(s, dt);
+      // the builders pose the parts as assembled; the exploded view lifts them off that pose and puts them back next frame
+      explode.restore(); c.rig?.update(s, dt); explode.update(L.inspect, dt); c.rig?.inspect(s, L.inspect, dt);
       if (c.rig) {
         // mount flex: torque twist + firing ripple + unbalanced shake
         const m = stepMount(mnt, s, L.engine, L.cyls, dt), on = L.view.mountFlex ? 1 : 0;
         c.mount.rotation.set(m.pitch * on, 0, m.roll * on);
         c.mount.position.y = m.lift * on * c.rig.size.y;
+        clip.update(L.inspect);
         // heat: glowing headers / turbine, charge-pipe tint, overrun flames and diesel soot at the outlets
         const th = c.rig.thermal;
         if (th) {
@@ -158,11 +165,13 @@ export default function EngineViewport3D({ engine, cyls, induction, view, active
         if (cam.position.distanceTo(c.fly.pos) < 0.01) c.fly = undefined;
       }
       controls.update();
+      // an exploded engine is viewed from further away: the fog keeps behind it
+      fog.near = Math.max(14, cam.position.distanceTo(controls.target) + 8); fog.far = fog.near + 20;
       renderer.render(scene, cam);
     });
     return () => {
       off(); ro.disconnect(); controls.dispose();
-      ctx.current?.rig?.dispose();
+      explode.dispose(); clip.dispose(); ctx.current?.rig?.dispose();
       envTex.dispose(); pmrem.dispose(); renderer.dispose(); el.removeChild(renderer.domElement);
       ctx.current = null;
     };
@@ -176,11 +185,13 @@ export default function EngineViewport3D({ engine, cyls, induction, view, active
   useEffect(() => {
     if (!partsReady) return;
     const c = ctx.current!;
+    c.explode.bind(null); c.clip.bind(null);
     if (c.rig) { c.mount.remove(c.rig.root); c.rig.dispose(); }
     c.rig = engine.electric ? buildMotor3D(engine) : engine.rotary ? buildRotary3D(engine, induction) : buildEngine3D(engine, cyls, induction);
     c.mount.add(c.rig.root);
     c.rig.setView(view);
     c.rig.setActive(activeCyl);
+    c.explode.bind(c.rig.root); c.clip.bind(c.rig.root, c.rig.size, c.rig.centre);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine, cyls, induction, partsReady]);
 

@@ -5,7 +5,11 @@ import * as THREE from 'three';
  * engine rpm (both pumps are crank-driven, so flow stops with the engine); a gravity stream (oil draining back to
  * the sump, squirter oil dripping off the piston) keeps falling for a while after shutdown, like the real thing.
  */
-export interface FluidPath { pts: THREE.Vector3[]; fluid: 'oil' | 'coolant'; gravity?: boolean }
+export interface FluidPath {
+  pts: THREE.Vector3[]; fluid: 'oil' | 'coolant'; gravity?: boolean;
+  /** Moving part whose frame the points are in; used by flowOverlay.ts, ignored here. */
+  parent?: THREE.Object3D;
+}
 
 export const FLUID_COLORS = { oil: '#D9962B', coolant: '#F472B6' } as const;
 
@@ -53,7 +57,7 @@ export function buildFluids(paths: FluidPath[], unit: number, idle: number, redl
       color: FLUID_COLORS[fluid], size: unit * worldScale * (fluid === 'oil' ? 0.19 : 0.22), map: tex, transparent: true,
       opacity: 0.9, depthWrite: false, sizeAttenuation: true, alphaTest: 0.05,
     });
-    const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3;
+    const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 3; pts.name = fluid;
     group.add(pts); disposables.push(geo, mat);
     let drain = 1;                                     // gravity streams fade out over ~20 s after shutdown
     const place = () => {
@@ -63,7 +67,7 @@ export function buildFluids(paths: FluidPath[], unit: number, idle: number, redl
       }
       geo.attributes.position.needsUpdate = true;
     };
-    place();
+    place(); geo.computeBoundingSphere();
     streams.push({
       update(rpm, dt) {
         const pumped = rpm > 30 ? unit * (1.2 + 7 * (rpm / redline)) : 0;        // mm/s along the circuit
@@ -73,7 +77,7 @@ export function buildFluids(paths: FluidPath[], unit: number, idle: number, redl
           const t = tables[pathOf[i]];
           const v = t.gravity ? unit * 2.2 * drain : pumped;
           u[i] += (v * dt) / t.len;
-          if (u[i] >= 1) u[i] -= 1;
+          u[i] -= Math.floor(u[i]);                    // stays in 0..1 whatever the step: the first frame's dt can be slightly negative
         }
         place();
       },

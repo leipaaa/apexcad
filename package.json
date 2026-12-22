@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types src/sim/selfcheck.ts"
+    "test": "node --experimental-strip-types src/sim/selfcheck.ts && node --experimental-strip-types src/sim/sharecheck.ts && node --experimental-strip-types src/audio/audiocheck.ts"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.1",
