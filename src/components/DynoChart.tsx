@@ -22,7 +22,7 @@ export default function DynoChart({ engine: e, induction, cam, rival }: Props) {
     const YN = (v: number) => pt + H - (v / nmMax) * H;
     const YP = (v: number) => pt + H - (v / hpMax) * H;
     const YB = (v: number) => pt + H - (v / bMax) * bH;
-    g.lineWidth = 1; g.font = `10px ${FONT}`;
+    g.lineWidth = 1; g.font = `11px ${FONT}`;
     for (let i = 0; i <= 4; i++) {
       const y = pt + H - (H * i) / 4;
       g.strokeStyle = '#1d1d1d'; g.beginPath(); g.moveTo(pl, y); g.lineTo(pl + W, y); g.stroke();
@@ -59,7 +59,7 @@ export default function DynoChart({ engine: e, induction, cam, rival }: Props) {
     const peak = (key: 'hp' | 'nm') => { let k = 0; for (let i = 1; i < cur.rpm.length; i++) if (cur[key][i] > cur[key][k]) k = i; return k; };
     const kh = peak('hp'), kn = peak('nm');
     const tag = (x: number, y: number, txt: string, col: string) => {
-      g.font = `600 10px ${FONT}`; const tw = g.measureText(txt).width + 8;
+      g.font = `600 11px ${FONT}`; const tw = g.measureText(txt).width + 8;
       const tx = Math.min(pl + W - tw, Math.max(pl, x - tw / 2)), ty = Math.max(pt, y - 18);
       g.fillStyle = 'rgba(12,12,12,0.85)'; g.fillRect(tx, ty, tw, 14);
       g.fillStyle = col; g.textAlign = 'left'; g.fillText(txt, tx + 4, ty + 10);
@@ -73,8 +73,8 @@ export default function DynoChart({ engine: e, induction, cam, rival }: Props) {
     g.beginPath(); g.moveTo(rx, pt); g.lineTo(rx, pt + H); g.stroke();
     g.fillStyle = '#F2F2F0'; g.beginPath(); g.arc(rx, YP(Math.max(0, s.powerHp)), 3.5, 0, Math.PI * 2); g.fill();
     g.fillStyle = '#F59E0B'; g.beginPath(); g.arc(rx, YN(Math.max(0, s.torqueNm)), 3.5, 0, Math.PI * 2); g.fill();
-    g.font = `10px ${FONT}`; g.fillStyle = '#C08A2E'; g.textAlign = 'left'; g.fillText('Nm', 4, pt + 4);
-    g.fillStyle = '#A8A29E'; g.textAlign = 'right'; g.fillText('hp', w - 4, pt + 4);
+    g.font = `11px ${FONT}`; g.fillStyle = '#C08A2E'; g.textAlign = 'left'; g.fillText('Nm', 4, h - 7);
+    g.fillStyle = '#A8A29E'; g.textAlign = 'right'; g.fillText('hp', w - 4, h - 7);
   });
   return (
     <div className="panel-body">
@@ -82,7 +82,7 @@ export default function DynoChart({ engine: e, induction, cam, rival }: Props) {
         <span className="legend"><span><i style={{ background: '#F2F2F0' }} />Power, hp<span className="w"> (right)</span></span><span><i style={{ background: '#F59E0B' }} />Torque, Nm<span className="w"> (left)</span></span>{isTurbo(induction.kind) || induction.kind !== 'NA' ? <span><i style={{ background: '#E879F9' }} />Boost</span> : null}</span>
         <span className="muted">Peak <b className="num strong">{cur.maxHp.toFixed(0)} hp</b> · <b className="num strong">{cur.maxNm.toFixed(0)} Nm</b>{Math.abs(cur.maxHp - stock.maxHp) > 1 && <span className={cur.maxHp > stock.maxHp ? 'gain' : 'loss'}> {cur.maxHp > stock.maxHp ? '+' : '−'}{Math.abs(cur.maxHp - stock.maxHp).toFixed(0)} hp vs stock</span>}</span>
       </div>
-      <canvas ref={ref} className="fill" />
+      <canvas ref={ref} className="fill" role="img" aria-label={`Dyno chart, power, torque and boost against rpm. Peak ${cur.maxHp.toFixed(0)} hp and ${cur.maxNm.toFixed(0)} Nm${rival ? `, compared with ${rival.name}` : ''}`} />
     </div>
   );
 }

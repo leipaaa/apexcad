@@ -19,7 +19,7 @@ for (let i = 0; i < N_PART; i++) { part.t[i] = Math.random(); part.side[i] = i %
 
 export default function CylinderCutaway2D({ engine: e, cyls, activeCyl, zoom, stress, rough }: Props) {
   const ref = useCanvas((g, w, h, s, dt) => draw(g, w, h, s, dt, e, cyls[Math.min(activeCyl, cyls.length - 1)], !!zoom && !!e.cam, !!stress, rough ?? 0));
-  return <canvas ref={ref} className="fill" />;
+  return <canvas ref={ref} className="fill" role="img" aria-label={`Cylinder ${activeCyl + 1} cutaway: piston, rod and valves moving with the crank, and the timing ring`} />;
 }
 
 function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt: number, e: EnginePreset, c: CylinderGeom, zoom: boolean, stress: boolean, rough: number) {
@@ -217,7 +217,9 @@ function draw(g: CanvasRenderingContext2D, w: number, h: number, s: SimState, dt
   // stroke readout lives under the timing ring, clear of the section drawing
   const ringH = Math.min(h - 58, ringW + 10);
   drawTimingRing(g, secW, 0, ringW, ringH, phi, valveless ? null : { in: events(s.cams!.in, s.inAdv), ex: events(exL!, s.exAdv), hi: exL !== s.cams!.ex }, e.diesel ? null : 720 - s.sparkBtdc);
-  const tx = secW + ringW / 2;
+  // the longest stroke name is wider than a narrow ring: slide the readout left to keep it whole
+  g.font = `700 15px ${SANS}`;
+  const tx = Math.min(secW + ringW / 2, w - g.measureText('Compression stroke').width / 2 - 8);
   g.textAlign = 'center';
   g.fillStyle = PHASE_COLORS[st]; g.font = `700 15px ${SANS}`;
   g.fillText(st[0].toUpperCase() + st.slice(1) + ' stroke', tx, ringH + 14);

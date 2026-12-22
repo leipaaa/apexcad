@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { EnginePreset } from '../types/engine';
 import { ENGINES } from '../data/engines';
 import BrandLogo from './BrandLogo';
@@ -17,14 +17,21 @@ export default function EngineSelector({ engine, onSelect }: Props) {
   useEffect(() => {
     if (!open) return;
     drawer.current?.querySelector<HTMLButtonElement>('.card.on')?.focus();
-    const key = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { setOpen(false); btn.current?.focus(); } };
-    addEventListener('keydown', key);
-    return () => removeEventListener('keydown', key);
   }, [open]);
+  const close = () => { setOpen(false); btn.current?.focus(); };
+  // the page behind is covered, so focus stays in the list: arrows, Tab, Home and End move through it
+  const key = (ev: KeyboardEvent<HTMLDivElement>) => {
+    if (ev.key === 'Escape') return close();
+    const cards = [...ev.currentTarget.querySelectorAll<HTMLButtonElement>('.card')], at = cards.indexOf(document.activeElement as HTMLButtonElement);
+    const to = ev.key === 'Home' ? 0 : ev.key === 'End' ? cards.length - 1
+      : ev.key === 'ArrowDown' || (ev.key === 'Tab' && !ev.shiftKey) ? at + 1 : ev.key === 'ArrowUp' || ev.key === 'Tab' ? Math.max(at, 0) - 1 : null;
+    if (to === null) return;
+    ev.preventDefault(); cards[(to + cards.length) % cards.length].focus();
+  };
 
   return (
     <div className="selector">
-      <button ref={btn} className="sel-btn" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="listbox">
+      <button ref={btn} className="sel-btn" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog">
         <BrandLogo engine={engine} size={28} />
         <span className="sel-name">{engine.name}</span>
         <span className="sel-car">{engine.car}</span>
@@ -32,13 +39,13 @@ export default function EngineSelector({ engine, onSelect }: Props) {
       </button>
       {open && (
         <>
-          <div className="scrim" onClick={() => setOpen(false)} />
-          <div className="drawer" ref={drawer} role="listbox" aria-label="Engines">
+          <div className="scrim" onClick={close} />
+          <div className="drawer" ref={drawer} role="dialog" aria-modal="true" aria-label="Engines" tabIndex={-1} onKeyDown={key}>
             {groups.map(n => (
-              <div key={n} className="group">
-                <div className="group-h">{n === -1 ? 'Rotary' : n === 0 ? 'Electric' : n === 1 ? 'Single cylinder' : `${n} cylinders`}</div>
+              <div key={n} className="group" role="group" aria-labelledby={`group-${n}`}>
+                <div className="group-h" id={`group-${n}`}>{n === -1 ? 'Rotary' : n === 0 ? 'Electric' : n === 1 ? 'Single cylinder' : `${n} cylinders`}</div>
                 {ENGINES.filter(e => kind(e) === n).map(e => (
-                  <button key={e.id} role="option" aria-selected={e.id === engine.id} className={`card ${e.id === engine.id ? 'on' : ''}`} onClick={() => { onSelect(e); setOpen(false); btn.current?.focus(); }}>
+                  <button key={e.id} aria-current={e.id === engine.id || undefined} className={`card ${e.id === engine.id ? 'on' : ''}`} onClick={() => { onSelect(e); close(); }}>
                     {/* the emblem says the make, so the name is cut to the engine code */}
                     <span className="card-top"><b><BrandLogo engine={e} size={20} />{e.name.slice(e.name.indexOf(' ') + 1)}</b><span className="num">{e.peakHp.toLocaleString('en-US')} hp</span></span>
                     <span className="card-car">{e.car}</span>

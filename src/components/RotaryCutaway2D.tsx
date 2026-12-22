@@ -43,7 +43,7 @@ export default function RotaryCutaway2D({ engine: e, rotor }: { engine: EnginePr
       c.fillStyle = spark ? '#FFB020' : '#5a5a5a'; c.fillRect(x - 3, y - 14, 6, 12);
       if (spark) { c.fillStyle = 'rgba(255,176,32,0.5)'; c.beginPath(); c.arc(x, y + 2, 6, 0, Math.PI * 2); c.fill(); }
     }
-    c.font = `600 10px ${SANS}`; c.textAlign = 'center';
+    c.font = `600 11px ${SANS}`; c.textAlign = 'center';
     const [ix, iy] = housingPoint(g, -62 * Math.PI / 180), [ex, ey] = housingPoint(g, -112 * Math.PI / 180);
     c.fillStyle = PHASE_COLORS.intake; c.fillText('IN ▲', X(ix * 0.7), Y(iy) + 14);
     c.fillStyle = PHASE_COLORS.exhaust; c.fillText('▼ EX', X(ex), Y(ey) + 14);
@@ -54,5 +54,5 @@ export default function RotaryCutaway2D({ engine: e, rotor }: { engine: EnginePr
     c.font = `600 13px ${SANS}`; c.fillStyle = PHASE_COLORS[top.stroke];
     c.fillText(spark ? 'Spark' : `${LABEL[top.stroke]} stroke on top face`, cx, h - 22);
   });
-  return <canvas ref={ref} className="fill" aria-label={`Rotor ${rotor + 1} section: housing, three chambers coloured by stroke, rotor on the eccentric shaft`} />;
+  return <canvas ref={ref} className="fill" role="img" aria-label={`Rotor ${rotor + 1} section: housing, three chambers coloured by stroke, rotor on the eccentric shaft`} />;
 }

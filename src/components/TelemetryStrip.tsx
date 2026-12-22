@@ -119,14 +119,14 @@ export default function TelemetryStrip({ engine: e, s, tune }: Props) {
           {s.starter && <span className="flag amber">Starter</span>}
           {s.warming && <span className="flag info">Warming up</span>}
           {s.running && !ev && !s.limiter && s.rpm > allowed(e, s) && allowed(e, s) < e.redline * 0.99 && <span className="flag red">Cold oil, stay under {(Math.floor(allowed(e, s) / 100) * 100).toLocaleString('en-US')}</span>}
-          {e.cam && Math.min(s.clearIn, s.clearEx) < 1 && <span className={`flag ${Math.min(s.clearIn, s.clearEx) <= 0 ? 'red' : 'amber'}`}>{Math.min(s.clearIn, s.clearEx) <= 0 ? 'PISTON-VALVE INTERFERENCE' : `Piston-valve gap ${Math.min(s.clearIn, s.clearEx).toFixed(1)} mm`}</span>}
+          {e.cam && Math.min(s.clearIn, s.clearEx) < 1 && <span aria-live="off" className={`flag ${Math.min(s.clearIn, s.clearEx) <= 0 ? 'red' : 'amber'}`}>{Math.min(s.clearIn, s.clearEx) <= 0 ? 'PISTON-VALVE INTERFERENCE' : `Piston-valve gap ${Math.min(s.clearIn, s.clearEx).toFixed(1)} mm`}</span>}
           {s.vtec && <span className="flag red">VTEC</span>}
           {s.knock > 0.05 && <span className="flag red">Knock detected</span>}
           {s.launch && <span className="flag red">2-step</span>}
           {s.shiftT > 0 && <span className="flag info">Shift</span>}
           {s.clutchT > 0 && <span className="flag info">Clutch</span>}
           {s.brake && <span className="flag">Brake</span>}
-          {sprintTxt && <span className={`flag ${s.sprintT >= 0 ? 'info' : 'green'}`}>{sprintTxt}</span>}
+          {sprintTxt && <span aria-live={s.sprintT >= 0 ? 'off' : undefined} className={`flag ${s.sprintT >= 0 ? 'info' : 'green'}`}>{sprintTxt}</span>}
           {ev?.rotor === 'eesm' && s.exc < 0.05 && s.speedMs > 1 && <span className="flag info">Coasting, field off</span>}
           {ev && s.torqueNm < -1 && <span className="flag green">Regen</span>}
           {!s.running && !s.starter && <span className="flag">{ev ? 'Inverter off' : 'Engine off'}</span>}

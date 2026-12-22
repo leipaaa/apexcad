@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import type { BoxId, EnginePreset, FuelId, InductionConfig, InductionKind, Tune, ViewOptions } from '../types/engine';
 import { BOX_LABEL, defaultBox, defaultTune, gearboxOf } from '../sim/drivetrain';
 import { FUELS } from '../sim/fuelEcu';
@@ -24,10 +24,20 @@ const INDUCTIONS: [InductionKind, string][] = [
 ];
 
 export function Seg<T extends string | number>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange(v: T): void; label: string }) {
+  const at = options.findIndex(([v]) => v === value), stop = Math.max(0, at);
+  // one tab stop per group; the arrow keys move inside it
+  const move = (ev: KeyboardEvent<HTMLDivElement>) => {
+    const d = ev.key === 'ArrowRight' || ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowLeft' || ev.key === 'ArrowUp' ? -1 : 0;
+    if (!d) return;
+    ev.preventDefault();
+    const btns = [...ev.currentTarget.children] as HTMLElement[], from = btns.indexOf(ev.target as HTMLElement);
+    const i = ((from < 0 ? stop : from) + d + options.length) % options.length;
+    onChange(options[i][0]); btns[i].focus();
+  };
   return (
-    <div className="seg" role="radiogroup" aria-label={label}>
-      {options.map(([v, l]) => (
-        <button key={String(v)} role="radio" aria-checked={v === value} className={v === value ? 'on' : ''} onClick={() => onChange(v)}>{l}</button>
+    <div className="seg" role="radiogroup" aria-label={label} onKeyDown={move}>
+      {options.map(([v, l], i) => (
+        <button key={String(v)} role="radio" aria-checked={i === at} tabIndex={i === stop ? 0 : -1} className={i === at ? 'on' : ''} onClick={() => onChange(v)}>{l}</button>
       ))}
     </div>
   );

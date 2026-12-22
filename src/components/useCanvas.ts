@@ -18,8 +18,11 @@ export function useCanvas(draw: (g: CanvasRenderingContext2D, w: number, h: numb
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
     });
     ro.observe(cv);
-    const off = onFrame((s, dt) => { if (w && h) { g.clearRect(0, 0, w, h); drawRef.current(g, w, h, s, dt); } });
-    return () => { off(); ro.disconnect(); };
+    let seen = true;                                 // off the screen, or squeezed to a sliver mid-resize (radii would turn negative): nothing to draw
+    const io = new IntersectionObserver(es => { seen = es[es.length - 1].isIntersecting; }, { rootMargin: '200px' });
+    io.observe(cv);
+    const off = onFrame((s, dt) => { if (seen && w > 60 && h > 60) { g.clearRect(0, 0, w, h); drawRef.current(g, w, h, s, dt); } });
+    return () => { off(); ro.disconnect(); io.disconnect(); };
   }, []);
   return ref;
 }

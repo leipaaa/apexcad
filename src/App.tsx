@@ -46,6 +46,7 @@ export default function App() {
   const [camera, setCamera] = useState<{ preset: CameraPreset; nonce: number }>({ preset: 'iso', nonce: 0 });
   const [throttle, setThrottle] = useState(0);
   const [audioOn, setAudioOn] = useState(false);
+  const [audioFail, setAudioFail] = useState(false);
   const [volume, setVolume] = useState(0.6);
   const [tune, setTuneState] = useState<Tune>(() => shared?.tune ?? defaultTune(engine));
   const sim = useRef<SimState>(newSimState(engine));
@@ -119,8 +120,9 @@ export default function App() {
   useEffect(() => { if (audioOn) pushAudioEngine(); }, [audioOn, pushAudioEngine]);
 
   const toggleAudio = async () => {
+    setAudioFail(false);
     if (audioOn) { audio.suspend(); setAudioOn(false); return; }
-    try { await audio.start(); setAudioOn(true); } catch (err) { console.warn('audio unavailable', err); }
+    try { await audio.start(); setAudioOn(true); } catch (err) { console.warn('audio unavailable', err); setAudioFail(true); }
   };
 
   const selectEngine = (e: EnginePreset, keepCamera = false) => {
@@ -144,11 +146,15 @@ export default function App() {
 
   // keyboard: hold Space for full throttle, ↑/↓ nudge the throttle, P pause, . step
   useEffect(() => {
+    let tabbing = false;   // Space presses the control a keyboard user has tabbed to; after a mouse click it still revs
+    const pointer = () => { tabbing = false; };
     const down = (ev: KeyboardEvent) => {
+      if (ev.key === 'Tab') tabbing = true;
       const el = ev.target as HTMLInputElement;
+      if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || el.closest?.('[aria-modal]')) return;
       if (el.tagName === 'SELECT' || (el.type === 'range' && ev.code.startsWith('Arrow'))) return;
-      // typing in a box is not a shortcut, and Space is the only key that ticks a focused checkbox
-      if (el.matches?.('input:not([type=range], [type=checkbox])') || (ev.code === 'Space' && el.matches?.('[type=checkbox]:focus-visible'))) return;
+      // typing in a box is not a shortcut
+      if (el.matches?.('input:not([type=range], [type=checkbox])') || (tabbing && ev.code === 'Space' && el.matches?.('button:not(.pedal), input, summary'))) return;
       if (ev.code === 'Space') { if (!ev.repeat) setPedal(true); ev.preventDefault(); }
       if (ev.code === 'ArrowUp') setThrottle(t => Math.min(1, t + 0.05));
       if (ev.code === 'ArrowDown') setThrottle(t => Math.max(0, t - 0.05));
@@ -161,8 +167,9 @@ export default function App() {
       if (ev.code === 'Period') { sim.current.paused = true; advance(sim.current, live.current.cyls, 1); }
     };
     const up = (ev: KeyboardEvent) => { if (ev.code === 'Space') setPedal(false); if (ev.code === 'KeyB') sim.current.brake = false; };
-    addEventListener('keydown', down); addEventListener('keyup', up);
-    return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); };
+    const lost = () => { setPedal(false); sim.current.brake = false; };   // no keyup arrives once the window has lost focus
+    addEventListener('keydown', down); addEventListener('keyup', up); addEventListener('blur', lost); addEventListener('pointerdown', pointer);
+    return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('blur', lost); removeEventListener('pointerdown', pointer); };
   }, [setPedal, shift]);
 
   const e = engine;
@@ -211,7 +218,7 @@ export default function App() {
   return (
     <div className="app">
       <header>
-        <div className="logo" aria-label="ApexCAD">Apex<b>CAD</b></div>
+        <h1 className="logo" aria-label="ApexCAD">Apex<b>CAD</b></h1>
         <EngineSelector engine={e} onSelect={selectEngine} />
         <dl className="specs">
           {specs.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
@@ -298,7 +305,7 @@ export default function App() {
                   <div className="panel-tools">
                     <button className={`btn ${stress ? 'on' : ''}`} aria-pressed={stress} onClick={() => setStress(!stress)} title="Show the forces on the piston and rod">Stress<span className="w"> vectors</span></button>
                     {e.cam && <><button className={`btn ${headZoom ? 'on' : ''}`} aria-pressed={headZoom} onClick={() => setHeadZoom(!headZoom)}>Zoom<span className="w"> to valves</span></button>
-                    {!showLab && <button className="btn" onClick={() => setLab(true)}>Valve timing</button>}</>}
+                    {!showLab && <button className="btn to-lab" onClick={() => setLab(true)}>Valve timing</button>}</>}
                   </div>
                 </div>
                 <CylinderCutaway2D engine={e} cyls={cyls} activeCyl={activeCyl} zoom={headZoom} stress={stress} rough={camRough(e, tune.cam)} />
@@ -310,7 +317,7 @@ export default function App() {
                     overlay={camOverlay} setOverlay={setCamOverlay} lockCamera={lockCamera} />
                 </div>
               ) : <div className="panel fo">
-                <div className="panel-h"><h2>Firing order <span className="num fo-seq">{e.firingOrder.join('–')}</span></h2><span>{e.firingIntervals ? `odd-fire, ${[...new Set(e.firingIntervals)].join('° / ')}° gaps` : `even fire, every ${(720 / e.cylinders).toFixed(0)}°`}</span>{labTabs && <div className="panel-tools">{labTabs}</div>}</div>
+                <div className="panel-h"><h2 title={e.firingOrder.join('–')}>Firing order <span className="num fo-seq">{e.firingOrder.join('–')}</span></h2><span>{e.firingIntervals ? `odd-fire, ${[...new Set(e.firingIntervals)].join('° / ')}° gaps` : `even fire, every ${(720 / e.cylinders).toFixed(0)}°`}</span>{labTabs && <div className="panel-tools">{labTabs}</div>}</div>
                 <FiringOrderPanel engine={e} cyls={cyls} activeCyl={activeCyl} onPick={pick} />
               </div>}
             </>
@@ -339,6 +346,7 @@ export default function App() {
         tune={tune} setTune={setTune} setBrake={d => { sim.current.brake = d; }} clutchKick={() => { sim.current.clutchT = 0.3; }}
         audioOn={audioOn} toggleAudio={toggleAudio} volume={volume} setVolume={setVolume}
       />
+      {audioFail && <p className="toast" role="alert">Sound could not start. Check that this browser allows audio, then try again.</p>}
       <div className="mobile-drive">
         <span className="num">{Math.round(tele.rpm).toLocaleString('en-US')}<small> rpm</small></span>
         <button className={`btn icon-only ${audioOn ? 'on' : ''}`} onClick={toggleAudio} aria-label={audioOn ? 'Sound off' : 'Sound on'}><IconSoundOn /></button>

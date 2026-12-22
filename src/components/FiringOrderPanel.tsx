@@ -22,16 +22,17 @@ export default function FiringOrderPanel({ engine: e, cyls, activeCyl, onPick }:
       g.moveTo(cx + Math.cos(a) * dialR * 0.93, cy + Math.sin(a) * dialR * 0.93);
       g.lineTo(cx + Math.cos(a) * dialR, cy + Math.sin(a) * dialR); g.stroke();
     }
+    // many cylinders on a small dial: dots that touch nothing, and the numbers only where they fit
+    const rr = Math.min(Math.max(7, Math.min(11, dialR * 0.11)), (Math.PI * dialR * 0.78) / cyls.length - 1);
     g.font = `600 12px ${FONT}`; g.textAlign = 'center';
     for (const c of cyls) {
       const a = ang(c.firingDeg), phi = cyclePhase(s.theta, c);
       const recent = phi < 60 ? 1 - phi / 60 : 0;
       const px = cx + Math.cos(a) * dialR * 0.78, py = cy + Math.sin(a) * dialR * 0.78;
-      const rr = Math.max(7, Math.min(11, dialR * 0.11));
       g.fillStyle = recent > 0 ? `rgba(255,107,26,${0.25 + recent * 0.75})` : '#1A1A1A';
       g.beginPath(); g.arc(px, py, rr, 0, Math.PI * 2); g.fill();
       g.strokeStyle = c.index === activeCyl ? '#E5322D' : '#363636'; g.lineWidth = c.index === activeCyl ? 2 : 1; g.stroke();
-      g.fillStyle = '#F2F2F0'; g.fillText(String(c.number), px, py + 3.5);
+      if (rr >= 6.5) { g.fillStyle = '#F2F2F0'; g.fillText(String(c.number), px, py + 3.5); }
       hits.current.push({ x: px, y: py, r: rr + 2, i: c.index });
     }
     const pa = ang(s.theta);
@@ -48,7 +49,7 @@ export default function FiringOrderPanel({ engine: e, cyls, activeCyl, onPick }:
     const cell = Math.min(mw / (rows + 0.6), (h - 50) / Math.max(2, banks.length + 0.5), 34);
     const my0 = (h - banks.length * cell) / 2 + 6;
     g.textAlign = 'right'; g.fillStyle = '#A8A29E'; g.font = `11px ${FONT}`;
-    banks.forEach((b, bi) => g.fillText(b ? `${b > 0 ? 'L' : 'R'} ${Math.abs(b)}°` : '0°', mx0 + 6, my0 + bi * cell + cell / 2 + 3));
+    if (cell >= 12) banks.forEach((b, bi) => g.fillText(b ? `${b > 0 ? 'L' : 'R'} ${Math.abs(b)}°` : '0°', mx0 + 6, my0 + bi * cell + cell / 2 + 3));
     g.textAlign = 'center';
     for (const c of cyls) {
       const bi = banks.indexOf(c.bankDeg);
@@ -58,7 +59,7 @@ export default function FiringOrderPanel({ engine: e, cyls, activeCyl, onPick }:
       g.beginPath(); g.arc(px, py, rr, 0, Math.PI * 2); g.fill(); g.globalAlpha = 1;
       if (c.index === activeCyl) { g.strokeStyle = '#F2F2F0'; g.lineWidth = 2; g.stroke(); }
       g.fillStyle = '#0B0B0C'; g.font = `700 ${Math.max(8, Math.round(rr * 0.85))}px ${FONT}`;
-      g.fillText(String(c.number), px, py + rr * 0.32);
+      if (rr >= 5) g.fillText(String(c.number), px, py + rr * 0.32);
       hits.current.push({ x: px, y: py, r: rr, i: c.index });
     }
     g.textAlign = 'left'; g.fillStyle = '#A8A29E'; g.font = `11px ${SANS}`;
@@ -74,7 +75,7 @@ export default function FiringOrderPanel({ engine: e, cyls, activeCyl, onPick }:
 
   return (
     <div className="panel-body">
-      <canvas ref={ref} className="fill click" onClick={click} aria-label={`Firing order ${e.firingOrder.join(', ')}. ${e.numberingNote}`} />
+      <canvas ref={ref} className="fill click" onClick={click} role="img" aria-label={`Firing order ${e.firingOrder.join(', ')}. ${e.numberingNote}`} />
       <div className="fo-note" title={e.numberingNote}>{e.numberingNote}</div>
     </div>
   );

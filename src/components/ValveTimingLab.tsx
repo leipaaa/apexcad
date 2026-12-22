@@ -35,7 +35,7 @@ export default function ValveTimingLab({ engine: e, cyls, activeCyl, induction, 
     // axis fixed by the factory cams at the slider's top end, so a lift change reads as a taller curve
     const yMax = Math.ceil(Math.max(stock.in.peak, stock.ex.peak, stock.exHi?.peak ?? 0) * 1.27);
     const X = (p: number) => pl + (p / 720) * W, Y = (mm: number) => pt + H - (mm / yMax) * H;
-    g.lineJoin = 'round'; g.lineWidth = 1; g.font = `10px ${FONT}`;
+    g.lineJoin = 'round'; g.lineWidth = 1; g.font = `11px ${FONT}`;
 
     const tick = yMax > 14 ? 5 : yMax > 7 ? 3 : 2;
     g.textAlign = 'right';
@@ -45,7 +45,7 @@ export default function ValveTimingLab({ engine: e, cyls, activeCyl, induction, 
       g.strokeStyle = d === 360 ? '#4A4A4A' : '#262626'; g.beginPath(); g.moveTo(X(d), pt); g.lineTo(X(d), pt + H); g.stroke();
       g.fillStyle = MUTED; g.textAlign = d === 0 ? 'left' : d === 720 ? 'right' : 'center'; g.fillText(`${d}°`, X(d), pt + H + 11);
     }
-    g.font = `10px ${SANS}`; g.textAlign = 'center';
+    g.font = `11px ${SANS}`; g.textAlign = 'center';
     ['Power', 'Exhaust', 'Intake', 'Compression'].forEach((n, i) => g.fillText(n, X(90 + i * 180), pt + H + 22));
     g.fillText('overlap TDC', X(360), 10);
 
@@ -87,7 +87,7 @@ export default function ValveTimingLab({ engine: e, cyls, activeCyl, induction, 
       const x = X(720 - s.sparkBtdc);
       g.strokeStyle = '#F2F2F0'; g.globalAlpha = 0.35; g.beginPath(); g.moveTo(x, pt); g.lineTo(x, pt + H); g.stroke(); g.globalAlpha = 1;
       g.fillStyle = '#F2F2F0'; g.beginPath(); for (const [dx, dy] of [[2, 0], [-4, 8], [-0.5, 8], [-2, 15], [4, 6], [0.5, 6]]) g.lineTo(x + dx, pt + 2 + dy); g.closePath(); g.fill();
-      g.font = `10px ${FONT}`; g.textAlign = 'right'; g.fillStyle = INK; g.fillText(`${e.diesel ? 'inject' : 'spark'} ${s.sparkBtdc.toFixed(0)}° BTDC`, Math.min(w - 2, x + 8), 10);
+      g.font = `11px ${FONT}`; g.textAlign = 'right'; g.fillStyle = INK; g.fillText(`${e.diesel ? 'inject' : 'spark'} ${s.sparkBtdc.toFixed(0)}° BTDC`, Math.min(w - 2, x + 8), 10);
     }
 
     // live crank cursor, with a dot on each curve
@@ -103,7 +103,7 @@ export default function ValveTimingLab({ engine: e, cyls, activeCyl, induction, 
       g.strokeStyle = '#8F8C88'; g.lineWidth = 1; g.beginPath(); g.moveTo(X(hp), pt); g.lineTo(X(hp), pt + H); g.stroke(); dots(hp);
       const row = (L: Lobe, adv: number) => `${liftAt(L, hp + adv).toFixed(2)} mm` + (overlay ? `  ${velAt(L, hp + adv).toFixed(3)} mm/°  ${(accAt(L, hp + adv) * 1000).toFixed(2)} µm/°²` : '');
       const rows: [string, string | null][] = [[`${hp.toFixed(0)}° crank`, null], [row(inL, s.inAdv), IN_COLOR], [row(exL, s.exAdv), EX_COLOR]];
-      g.font = `10.5px ${FONT}`;
+      g.font = `11px ${FONT}`;
       const tw = Math.max(...rows.map(q => g.measureText(q[0]).width)) + 28, tx = X(hp) + 10 + tw > w ? X(hp) - 10 - tw : X(hp) + 10;
       g.fillStyle = 'rgba(10,10,11,0.94)'; g.strokeStyle = '#333'; g.beginPath(); g.roundRect(tx, pt + 6, tw, 50, 4); g.fill(); g.stroke();
       g.textAlign = 'left';

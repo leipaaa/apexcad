@@ -53,6 +53,7 @@ interface Props {
 
 export default function EngineViewport3D({ engine, cyls, induction, view, inspect, activeCyl, camera, onPickCylinder }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState(false);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; controls: OrbitControls;
     rig?: EngineRig; fly?: CameraMove; stage: THREE.Group;
@@ -67,12 +68,14 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
   // renderer / scene lifecycle
   useEffect(() => {
     const el = host.current!;
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    let renderer: THREE.WebGLRenderer;
+    try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch { setFailed(true); return; }   // the rest of the app works without 3D
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.domElement.setAttribute('role', 'img');
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     // studio reflections: machined metal needs something to reflect or it reads as flat plastic
@@ -100,6 +103,18 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
     controls.addEventListener('start', () => { if (ctx.current) ctx.current.fly = undefined; });   // the user takes over
+    // in the one-column layout the page scrolls: vertical swipes and the wheel belong to it, until a click in the view hands the wheel over
+    const page = matchMedia('(max-width: 1180px)');
+    let engaged = false, seen = true;
+    const touch = () => { renderer.domElement.style.touchAction = page.matches ? 'pan-y' : 'none'; };
+    const engage = () => { engaged = true; }, release = () => { engaged = false; };
+    const wheel = (ev: WheelEvent) => { controls.enableZoom = !page.matches || engaged || ev.ctrlKey; };
+    const twoFingers = () => { controls.enableZoom = true; };
+    touch(); page.addEventListener('change', touch);
+    el.addEventListener('pointerdown', engage); el.addEventListener('pointerleave', release);
+    el.addEventListener('wheel', wheel, { capture: true, passive: true }); el.addEventListener('touchstart', twoFingers, { capture: true, passive: true });
+    const io = new IntersectionObserver(es => { seen = es[es.length - 1].isIntersecting; }, { rootMargin: '200px' });
+    io.observe(el);
     scene.add(new THREE.HemisphereLight(0xdfe9ff, 0x141210, 0.35));
     const key = new THREE.DirectionalLight(0xe6efff, 2.6); key.position.set(4, 9, 5);
     key.castShadow = true;
@@ -216,10 +231,12 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
       controls.update();
       // an exploded engine is viewed from further away: the fog keeps behind it
       fog.near = Math.max(14, cam.position.distanceTo(controls.target) + 8); fog.far = fog.near + 20;
-      draw();
+      if (seen) draw();
     });
     return () => {
-      off(); ro.disconnect(); controls.dispose();
+      off(); ro.disconnect(); io.disconnect(); controls.dispose(); page.removeEventListener('change', touch);
+      el.removeEventListener('pointerdown', engage); el.removeEventListener('pointerleave', release);
+      el.removeEventListener('wheel', wheel, { capture: true }); el.removeEventListener('touchstart', twoFingers, { capture: true });
       explode.dispose(); clip.dispose(); ctx.current?.rig?.dispose();
       for (const sp of ctx.current?.vapor ?? []) sp.material.dispose(); wispTex.dispose();
       for (const m of [flameMat, sootMat]) { m.map!.dispose(); m.dispose(); }
@@ -236,8 +253,8 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
 
   // (re)build engine when preset or induction changes
   useEffect(() => {
-    if (!partsReady) return;
-    const c = ctx.current!;
+    const c = ctx.current;
+    if (!partsReady || !c) return;
     c.explode.bind(null); c.clip.bind(null);
     if (c.rig) { c.mount.remove(c.rig.root); c.stage.remove(c.rig.stand.group); c.rig.dispose(); }
     c.rig = engine.electric ? buildMotor3D(engine) : engine.rotary ? buildRotary3D(engine, induction) : buildEngine3D(engine, cyls, induction);
@@ -249,13 +266,14 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine, cyls, induction, partsReady]);
 
+  useEffect(() => { ctx.current?.renderer.domElement.setAttribute('aria-label', `3D model of the ${engine.name}`); }, [engine]);
   useEffect(() => { ctx.current?.rig?.setView(view); }, [view]);
   useEffect(() => { ctx.current?.rig?.setActive(activeCyl); }, [activeCyl]);
 
   // camera presets fly smoothly; first build snaps to iso
   useEffect(() => {
-    const c = ctx.current!;
-    if (!c.rig) return;
+    const c = ctx.current;
+    if (!c?.rig) return;
     const { size, centre } = c.rig, el = host.current!, aspect = el.clientWidth / Math.max(1, el.clientHeight);
     const target = centre.clone(), pos = new THREE.Vector3(), dir = new THREE.Vector3();
     const from = (x: number, y: number, z: number) => frame(c.rig!.stand.outline, centre, dir.set(x, y, z).normalize(), c.cam.fov, aspect, 0.8, pos, target);
@@ -279,5 +297,5 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera, engine, partsReady]);
 
-  return <div ref={host} className="viewport3d" />;
+  return <div ref={host} className="viewport3d">{failed && <p className="no-3d" role="status">This browser cannot show the 3D engine, because WebGL is off or not supported. The cutaway, dyno and controls still work.</p>}</div>;
 }

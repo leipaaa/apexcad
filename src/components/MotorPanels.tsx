@@ -80,7 +80,7 @@ export function MotorCutaway2D({ engine: e }: { engine: EnginePreset }) {
     g.font = `600 13px ${SANS}`; g.fillStyle = s.torqueNm < -1 ? '#34D399' : load > 0.02 ? '#F59E0B' : '#8F8C88';
     g.fillText(s.torqueNm < -1 ? 'Regenerating' : load > 0.02 ? eesm ? 'DC field on, rotor pulled round' : 'Field pulling the rotor' : eesm ? 'Field off: coasting, no magnet drag' : 'Coasting', cx, h - 24);
   });
-  return <canvas ref={ref} className="fill" aria-label="Motor cross-section: stator slots coloured by phase current, rotor poles, field arrow" />;
+  return <canvas ref={ref} className="fill" role="img" aria-label="Motor cross-section: stator slots coloured by phase current, rotor poles, field arrow" />;
 }
 
 /** Three-phase currents across one electrical revolution, with the live electrical angle as the cursor. */
@@ -91,7 +91,7 @@ export function PhasePanel({ engine: e }: { engine: EnginePreset }) {
     const amp = s.torqueNm / e.peakNm;
     g.strokeStyle = '#1d1d1d'; g.lineWidth = 1;
     for (const y of [pt, mid, pt + H]) { g.beginPath(); g.moveTo(pl, y); g.lineTo(pl + W, y); g.stroke(); }
-    g.font = `10px ${FONT}`; g.fillStyle = '#8F8C88'; g.textAlign = 'center';
+    g.font = `11px ${FONT}`; g.fillStyle = '#8F8C88'; g.textAlign = 'center';
     for (let d = 0; d <= 360; d += 90) { const x = pl + (d / 360) * W; g.beginPath(); g.moveTo(x, pt); g.lineTo(x, pt + H); g.stroke(); g.fillText(`${d}°`, x, h - 7); }
     g.textAlign = 'right'; g.fillText('+I', pl - 4, pt + 8); g.fillText('−I', pl - 4, pt + H);
     for (let k = 0; k < 3; k++) {
@@ -110,12 +110,12 @@ export function PhasePanel({ engine: e }: { engine: EnginePreset }) {
     g.strokeStyle = 'rgba(242,242,240,0.5)'; g.beginPath(); g.moveTo(x, pt); g.lineTo(x, pt + H); g.stroke();
     const I = phaseCurrents(e, s);
     for (let k = 0; k < 3; k++) { g.fillStyle = PHASE_UVW[k]; g.beginPath(); g.arc(x, mid - I[k] * (H / 2) * 0.95, 3.5, 0, Math.PI * 2); g.fill(); }
-    g.textAlign = 'left'; g.font = `10px ${FONT}`; g.fillStyle = '#A8A29E';
+    g.textAlign = 'left'; g.font = `11px ${FONT}`; g.fillStyle = '#A8A29E';
     g.fillText(`${((s.rpm / 60) * pp).toFixed(0)} Hz electrical · ${pp} pole pairs`, pl + 4, pt + 10);
   });
   return (
     <div className="panel-body">
-      <canvas ref={ref} className="fill" aria-label="Three-phase current waveforms U, V, W" />
+      <canvas ref={ref} className="fill" role="img" aria-label="Three-phase current waveforms U, V, W" />
       <div className="fo-note">The inverter builds three sine currents 120° apart. Their sum is a field that turns {pp}× slower than the electrical angle, locked {'≈'}90° ahead of the rotor's {e.electric!.rotor === 'eesm' ? 'excited poles' : 'magnets'}.</div>
     </div>
   );
