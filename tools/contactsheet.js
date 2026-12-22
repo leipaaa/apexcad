@@ -16,7 +16,7 @@ export async function sheet(ids, { mode = 'xray', block = 0.14, dir = [0.75, 0.5
     const e = ENGINES.find(x => x.id === id), cyls = buildCylinders(e), ind = induction ?? { kind: e.stockInduction, boostBar: e.stockBoostBar };
     const rig = e.electric ? buildMotor3D(e) : e.rotary ? buildRotary3D(e, ind) : buildEngine3D(e, cyls, ind);
     const st = newSimState(e); stepPhysics(st, e, ind, cyls, 0.004); Object.assign(st, s); for (let k = 0; k < 90; k++) rig.update(st, 0.02);
-    rig.setView({ mode, block, gas: true, fluids: true, valvetrain: true, piping: true, stand: false, mountFlex: false });
+    rig.setView({ mode, block, gas: true, fluids: true, valvetrain: true, piping: true, wiring: true, stand: false, mountFlex: false });
     const sc = new THREE.Scene(); sc.environment = env; sc.environmentIntensity = 0.55; sc.add(rig.root, new THREE.HemisphereLight(0xffffff, 0x0a0d12, 0.5));
     const key = new THREE.DirectionalLight(0xffffff, 2.6); key.position.set(4, 9, 5); sc.add(key);
     const cam = new THREE.PerspectiveCamera(38, cw / ch, 0.05, 200), cv = dir === 'cam' ? rig.camView?.(0) : null, d = (Math.max(rig.size.x, rig.size.y, rig.size.z) * 1.3 + 0.4) / zoom;

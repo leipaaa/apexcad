@@ -159,6 +159,10 @@ export interface EngineLook {
   strip?: string;            // centre plug-cover strip (DOHC) colour
   plenum: string;            // intake manifold / plenum
   coils: 'strip' | 'side' | 'none';
+  /** Plug leads run from one coil box or from distributors instead of a coil on every plug. `leads` = their colour (also on 'side' coils with short leads), `cap` = the distributor's. */
+  spark?: 'coil' | 'distributor'; leads?: string; cap?: string;
+  /** Plate over the coils ('cover' = painted like the cam covers, else its colour), and the round timer cover of a big twin in place of a damper. */
+  lid?: string; timer?: true;
   tmic?: boolean;            // top-mount intercooler on top of the engine (Subaru STI)
   /** Intake type: common plenum (default), open trumpets, trumpets under an airbox, plenum with a water-to-air charge cooler. */
   intake?: 'plenum' | 'itb' | 'itb-box' | 'cac';
@@ -255,6 +259,8 @@ export interface ViewOptions {
   fluids: boolean;
   valvetrain: boolean;
   piping: boolean;
+  /** Harnesses, plug leads, rubber and braided hoses. */
+  wiring: boolean;
   stand: boolean;
   mountFlex: boolean;
   bloom: boolean;

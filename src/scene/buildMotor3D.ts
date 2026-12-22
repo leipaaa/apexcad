@@ -10,7 +10,8 @@ import { tagExplode } from './explodedView';
 import { createFlowOverlay, planMotor } from './flowOverlay';
 import { MM } from './buildEngine3D';
 import { glow as glowing } from './hdr';
-import { castOpacity } from './materials';
+import { castOpacity, dress } from './materials';
+import { hoseMaterials, Runs } from './hoses';
 import { buildTestStand } from './testStand';
 import { meshPhase, ringGearShape, slab, toothedShape, twoStage, freeTree } from './shapes';
 
@@ -75,13 +76,18 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
   const accentMat = std(e.look.cover, 0.4, 0.3, { transparent: true, opacity: 0.5, depthWrite: false });
   const laminMat = std('#3a3b3d', 0.5, 0.8), rotorMat = std('#4a4b4e', 0.4, 0.85), steel = std('#c8c8c8', 0.25, 0.9), copper = std('#b87333', 0.32, 0.9);
   const magN = std('#c0262d', 0.35, 0.4), magS = std('#6b6d70', 0.35, 0.6), hv = std('#ff7a1a', 0.45, 0.2), carbon = std('#17181a', 0.85, 0.05);
+  // shielded high-voltage cable, and the low-voltage looms and coolant hoses that fade with the housing
+  const shielded = dress(std('#ff7a1a', 0.6, 0.15), 'braid', 1), faded: { m: THREE.MeshStandardMaterial; base: number }[] = [], softs: THREE.Group[] = [];
+  const H = hoseMaterials((color, base, rough = 0.5, metal = 0.3) => { const mt = std(color, rough, metal, { transparent: true }); faded.push({ m: mt, base }); return mt; }), V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  /** Bolted gland where a high-voltage cable enters a housing. */
+  const gland = (r: Runs, at: THREE.Vector3, dir: THREE.Vector3) => { r.box(hv, at.clone().addScaledVector(dir, 5), dir, 38, 38, 10, 3); r.cyl(hv, at.clone().addScaledVector(dir, 20), dir, 14.5, 26, 20); r.cyl(carbon, at.clone().addScaledVector(dir, 35), dir, 13, 6, 20); const s = Math.abs(dir.x) > 0.7 ? V(0, 0, 1) : V(1, 0, 0), u = s.clone().cross(dir); for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) r.cyl(steel, at.clone().addScaledVector(dir, 11).addScaledVector(s, a * 14).addScaledVector(u, b * 14), dir, 3.4, 5, 6); };
   const gearMat = std('#b5b6b2', 0.3, 0.9), alloy = std('#b9bab6', 0.35, 0.8);
   // DC excitation: the rotor copper and its supply light up with the field current
   const fieldMat = glowing(std('#b87333', 0.3, 0.85, { emissive: new THREE.Color('#FF9A2E'), emissiveIntensity: 0 }));
   const brakeMat = std('#6b2320', 0.5, 0.3, { emissive: new THREE.Color('#E5322D'), emissiveIntensity: 0 }), clutchMat = std('#1f5a43', 0.5, 0.3, { emissive: new THREE.Color('#34D399'), emissiveIntensity: 0 });
   const phaseSets: THREE.MeshStandardMaterial[][] = [];
 
-  const buildUnit = (u: AxleUnit, twoSpeed: boolean, single: boolean): Unit => {
+  const buildUnit = (u: AxleUnit, twoSpeed: boolean, battery: boolean): Unit => {
     const Ls = u.stackMm, group = new THREE.Group(), rotor = new THREE.Group(), shell = new THREE.Group(), gears = new THREE.Group(), piping = new THREE.Group();
     group.add(rotor, shell, gears, piping);
     const add = (g: THREE.Object3D, geo: THREE.BufferGeometry, mt: THREE.Material, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(geo, mt); o.position.set(x, y, z); g.add(o); return o; };
@@ -183,10 +189,22 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
       add(piping, new THREE.BoxGeometry(14, 60, 10), hv, -40 + k * 40, Ro + 20, bz);
       add(piping, new THREE.BoxGeometry(18, 10, 18), std(PHASE_UVW[k], 0.4, 0.2), -40 + k * 40, Ro + 44, bz);
     }
-    if (single) for (const x of [-60, 60]) {
-      const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(x, iy + 5, -100), new THREE.Vector3(x, iy + 10, -190), new THREE.Vector3(x * 1.4, iy - 35, -300)]);
-      add(piping, new THREE.TubeGeometry(curve, 24, 11, 10), hv);
+    const zi = Math.min(260, Ls + 90) / 2, hot = new Runs(92), soft = new Runs(92), wires = new THREE.Group(); piping.add(wires); softs.push(wires);
+    if (battery) {
+      // pack cables: a gland each on the inverter, together in the battery's connector
+      for (const x of [-60, 60]) { const from = V(x, iy, -zi); gland(hot, from, V(0, 0, -1)); hot.run(shielded, [from.clone().add(V(0, 0, -30)), from.clone().add(V(0, 2, -80)), V(x * 0.55, iy - 12, -zi - 130), V(x * 0.4, iy - 18, -zi - 172)], 11, { around: 16 }); }
+      hot.box(hv, V(0, iy - 19, -zi - 196), V(0, 0, 1), 104, 52, 60, 8); hot.box(carbon, V(0, iy - 19, -zi - 230), V(0, 0, 1), 86, 38, 12, 4); hot.box(hv, V(0, iy + 11, -zi - 196), V(0, 0, 1), 26, 12, 34, 3);
     }
+    hot.flush(piping);
+    // coolant: through the power electronics, then into the stator jacket
+    const h0 = V(-120, iy - 8, zi - 40), h1 = V(-124, 46, zi - 62), hc = soft.run(H.rubber, [h0.clone().add(V(-10, 0, 0)), h0.clone().add(V(-38, -4, 0)), h1.clone().add(V(-40, 24, 0)), h1.clone().add(V(-10, 0, 0))], 9.5, { around: 14 });
+    for (const [q, u] of [[h0, 0.06], [h1, 0.94]] as const) { soft.cyl(H.metal, q.clone().add(V(-8, 0, 0)), V(1, 0, 0), 9, 26, 18); soft.clamp(H.metal, hc.getPointAt(u), hc.getTangentAt(u), 9.5); }
+    const i0 = V(-120, iy - 8, -zi + 50), i1 = i0.clone().add(V(-70, -30, -90)); soft.cyl(H.metal, i0.clone().add(V(-8, 0, 0)), V(1, 0, 0), 9, 26, 18); const ic = soft.run(H.rubber, [i0.clone().add(V(-10, 0, 0)), i0.clone().add(V(-44, -4, -6)), i1.clone().add(V(4, 10, 44)), i1], 9.5, { around: 14 }); soft.clamp(H.metal, ic.getPointAt(0.08), V(1, 0, 0), 9.5); soft.cyl(H.plug, i1, ic.getTangentAt(1), 9.3, 10, 18); soft.clamp(H.metal, ic.getPointAt(0.93), ic.getTangentAt(0.93), 9.5);
+    // shielded signal loom: rotor position and winding temperature from the end bell to the control connector
+    const c0 = V(121, iy + 6, -zi + 60), rz = -(Ls + 90) / 2, r0 = V(96, 66, rz - 10); soft.box(H.plug, c0, V(1, 0, 0), 44, 26, 20, 4);
+    soft.run(H.loom, [c0.clone().add(V(8, 0, 0)), c0.clone().add(V(34, -8, -4)), V(146, 96, rz + 6), V(120, 74, rz - 30), r0.clone().add(V(4, 2, -16)), r0.clone().add(V(0, 0, -4))], 4.6); soft.plug(H.plug, r0, V(0, 0, -1), 1.3);
+    for (const [k, y] of [[0, 34], [1, 4]] as const) { const p = V(112 + k * 6, y, rz - 8); soft.plug(H.plug, p, V(0, 0, -1), 0.9); soft.run(H.wire, [p.clone().add(V(0, 0, -6)), p.clone().add(V(4, 14, -20)), V(122, 66, rz - 30), V(125, 77, rz - 24)], 1.8, { around: 6 }); }
+    soft.flush(wires);
     // exploded view: the rotor slides out of the stator along its shaft, the gears and their case further; power electronics lift off
     const slide = (o: THREE.Object3D, z: number) => tagExplode(o, 'rotating', new THREE.Vector3(0, 0, z));
     slide(rotor, Ls + 260); slide(gears, Ls + 520); slide(gearbox, Ls + 900); tagExplode(piping, 'induction', new THREE.Vector3(0, 240, 0));
@@ -211,13 +229,13 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
     };
   };
   let glow = true;
-  const rear = buildUnit(m.rear ?? { kw: 0, nm: 0, ratio: m.gearRatio, stackMm: 140 }, !!m.gears, !m.front);
+  const rear = buildUnit(m.rear ?? { kw: 0, nm: 0, ratio: m.gearRatio, stackMm: 140 }, !!m.gears, true);
   const units = [rear];
   if (m.front) {
     const front = buildUnit(m.front, false, false); front.group.position.x = 640; units.push(front);
     for (const z of [-50, 50]) { // HV link: inverter to inverter
-      const A = rear.inverter.clone().add(new THREE.Vector3(112, -8, z)), B = front.inverter.clone().add(new THREE.Vector3(640 - 112, -8, z));
-      rear.piping.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([A, A.clone().add(new THREE.Vector3(70, -4, 0)), A.clone().lerp(B, 0.5).add(new THREE.Vector3(0, -46, 0)), B.clone().add(new THREE.Vector3(-70, -4, 0)), B]), 40, 11, 12), hv));
+      const A = rear.inverter.clone().add(V(120, -8, z)), B = front.inverter.clone().add(V(640 - 120, -8, z)), r = new Runs(92);
+      gland(r, A, V(1, 0, 0)); gland(r, B, V(-1, 0, 0)); r.run(shielded, [A.clone().add(V(30, 0, 0)), A.clone().add(V(80, -4, 0)), A.clone().lerp(B, 0.5).add(V(0, -46, 0)), B.clone().add(V(-80, -4, 0)), B.clone().add(V(-30, 0, 0))], 11, { seg: 40, around: 16 }); r.flush(rear.piping);
     }
   }
   unit.add(...units.map(u => u.group));
@@ -249,6 +267,8 @@ export function buildMotor3D(e: EnginePreset): EngineRig {
     const op = v.mode === 'solid' ? 1 : v.mode === 'wire' ? 0.05 : castOpacity(0.16, v.block);
     housingMat.opacity = op; accentMat.opacity = v.mode === 'solid' ? 1 : v.mode === 'wire' ? 0.05 : castOpacity(0.5, v.block);
     for (const mt of [housingMat, accentMat]) { mt.depthWrite = mt.opacity > 0.97; mt.needsUpdate = true; }
+    for (const { m: mt, base } of faded) { mt.opacity = v.mode === 'solid' ? 1 : v.mode === 'wire' ? 0.05 : castOpacity(base, v.block); mt.visible = mt.opacity > 0.002; mt.depthWrite = mt.opacity > 0.97; mt.needsUpdate = true; }
+    for (const w of softs) w.visible = v.wiring;
     for (const mt of own) if ('wireframe' in mt) (mt as THREE.MeshStandardMaterial).wireframe = v.mode === 'wire';
     glow = v.gas;
     for (const set of phaseSets) set.forEach((pm, k) => pm.emissive.set(v.gas ? PHASE_UVW[k] : '#000000'));

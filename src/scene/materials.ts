@@ -51,7 +51,7 @@ export const gasMaterial = () =>
  */
 export const castOpacity = (base: number, v: number) => (v <= 0.14 ? (base * v) / 0.14 : base + ((1 - base) * (v - 0.14)) / 0.86);
 
-export type Surface = 'wrinkle' | 'sand' | 'brushed' | 'carbon' | 'belt';
+export type Surface = 'wrinkle' | 'sand' | 'brushed' | 'carbon' | 'belt' | 'braid' | 'fins';
 const surfaces = new Map<Surface, THREE.CanvasTexture>();
 /** Procedural surface map drawn once on an offscreen canvas and shared by every build; used as bump and roughness map. */
 export function surface(kind: Surface): THREE.CanvasTexture {
@@ -72,6 +72,10 @@ export function surface(kind: Surface): THREE.CanvasTexture {
     if (kind === 'sand') return 0.45 + 0.3 * Math.random() + 0.25 * noise(x, y, 40);
     if (kind === 'brushed') return 0.35 + 0.5 * rows[y] + 0.15 * noise(x, y, 8);
     if (kind === 'belt') return x % 16 < 5 ? 0.25 : 0.75;
+    // steel braid: two sets of diagonal strands, over and under
+    if (kind === 'braid') { const a = ((x + y) % 32) / 32, b = ((x - y + n) % 32) / 32; return 0.25 + 0.7 * Math.max(Math.sin(Math.PI * a) ** 2 * (Math.floor((x - y + n) / 32) % 2 ? 1 : 0.6), Math.sin(Math.PI * b) ** 2 * (Math.floor((x + y) / 32) % 2 ? 1 : 0.6)); }
+    // bar-and-plate cooler: flat bars with a zigzag of thin fins between them
+    if (kind === 'fins') { const v = y % 32; if (v < 8) return 0.95; const w = x % 16, t = (v - 8) / 24; return Math.abs(w - 16 * (Math.floor(y / 32) % 2 ? t : 1 - t)) < 2.5 ? 0.85 : 0.18; }
     // 2×2 twill: each tow is a small rounded cylinder, warp and weft lit from different sides
     const q = 16, i = Math.floor(x / q), j = Math.floor(y / q), warp = (i + j) % 4 < 2, t = ((warp ? x : y) % q) / q;
     return (warp ? 0.72 : 0.3) * (0.55 + 0.45 * Math.sin(Math.PI * t));
@@ -87,5 +91,6 @@ export function surface(kind: Surface): THREE.CanvasTexture {
 export function dress(m: THREE.MeshStandardMaterial, kind: Surface, bump: number) {
   m.bumpMap = m.roughnessMap = surface(kind); m.bumpScale = bump;
   if (kind === 'carbon') { m.map = surface(kind); m.color.set('#6a6d70'); }
+  if (kind === 'fins') m.map = surface(kind);
   return m;
 }

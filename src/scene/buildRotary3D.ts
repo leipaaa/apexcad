@@ -13,7 +13,7 @@ import { Bin } from './castings';
 import { flashCalm, glow } from './hdr';
 import { buildTestStand } from './testStand';
 import { castOpacity, dress, STROKE_COLOR } from './materials';
-import type { PipeInfo } from './piping';
+import { couplerOn, hoseMaterials, Runs, vbandOn, type PipeInfo } from './hoses';
 import { part, turboAssembly } from './parts';
 import { slab, toothedShape, freeTree } from './shapes';
 
@@ -45,6 +45,11 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   const down = std('#8a6a52', 0.55, 0.8); down.userData.cooler = 130;
   dress(housingMat, 'sand', 1); dress(plateMat, 'sand', 1.2); dress(hot, 'sand', 0.6); dress(down, 'brushed', 0.4);
   const plugGlow = std('#2a2a2a', 0.4, 0.3, { emissive: new THREE.Color('#FFB020'), emissiveIntensity: 0 });
+
+  // hoses and wires fade with the housings they are clipped to
+  const faded: { m: THREE.MeshStandardMaterial; base: number }[] = [], ext = (color: string, base: number, rough = 0.5, metal = 0.3) => { const m = std(color, rough, metal, { transparent: true }); faded.push({ m, base }); return m; };
+  const H = hoseMaterials(ext), softs: THREE.Group[] = [], jobs: [Runs, THREE.Group][] = [];
+  const bundle = (parent: THREE.Object3D) => { const r = new Runs(92), s = new THREE.Group(); parent.add(s); softs.push(s); jobs.push([r, s]); return r; };
 
   const pitch = W + 22, zOf = (k: number) => ((n - 1) / 2 - k) * pitch;
   const outW = R + E + 34, outH = R - E + 48;
@@ -143,6 +148,8 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
     const t = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), 36, rad, 14), m);
     t.userData.pipe = { a: pts[0].clone(), b: pts[pts.length - 1].clone(), rad, open } satisfies PipeInfo; sec.add(t);
   };
+  /** The bit of a runner inside the housing: it stays with the engine, and the pipe outside starts at the flange. */
+  const liner = (p: THREE.Vector3, wall: THREE.Vector3, rad: number, m: THREE.Material) => { piping.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(p, wall), 2, rad, 14), m)); return wall; };
   const put = (geo: THREE.BufferGeometry, m: THREE.Material, at: THREE.Vector3) => { const o = new THREE.Mesh(geo, m); o.position.copy(at); sec.add(o); return o; };
   const zs = Array.from({ length: n }, (_, k) => zOf(k)), zFront = stack / 2;
   const turbo = isTurbo(ind.kind), nT = !turbo ? 0 : ind.kind === 'turbo' ? 1 : 2;
@@ -156,14 +163,14 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
 
   // ---- intake ----
   const plenumX = outW + 110, plenumY = -0.35 * R, body = V(plenumX, plenumY, zFront + 98);
-  const slide = new THREE.Group(), TRAVEL = 95; let ext = 1;
+  const slide = new THREE.Group(), TRAVEL = 95; let reach = 1;
   const racing = g.trumpets && !turbo;
   if (racing) {
     // each rotor: peripheral port → fixed lower tube → telescopic trumpet sleeved over it; all four move on one rail
     const bell = std(e.look.plenum, 0.25, 0.85, { side: THREE.DoubleSide }), y0 = -outH - 62, x0 = outW * 0.42;
     for (const z of zs) {
       const [px, py] = housingPoint(g, -62 * D);
-      tube([V(px, py + 4, z), V(px + 4, -outH - 8, z), V(px + 34, y0 + 4, z), V(x0 + 40, y0, z), V(x0 + 150, y0, z)], 24, plenumMat, 'b');
+      tube([liner(V(px, py + 4, z), V(px + 3, -outH, z), 24, plenumMat), V(px + 6, -outH - 12, z), V(px + 34, y0 + 4, z), V(x0 + 40, y0, z), V(x0 + 150, y0, z)], 24, plenumMat, 'b');
       put(new THREE.CylinderGeometry(32, 32, 26, 28).rotateZ(-Math.PI / 2), steel, V(x0 + 30, y0, z));                 // slide throttle body
       const prof = Array.from({ length: 21 }, (_, i) => new THREE.Vector2(27 + 24 * (i / 20) ** 6, 135 * (i / 20)));
       const t = new THREE.Mesh(new THREE.LatheGeometry(prof, 36).rotateZ(-Math.PI / 2), bell); t.position.set(x0 + 52, y0, z); slide.add(t);
@@ -177,8 +184,8 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
     const len = stack + 120;
     put(new RoundedBoxGeometry(80, 90, len, 4, 18), plenumMat, V(plenumX, plenumY, 0));
     for (const z of zs) {
-      if (g.peripheral) { const [px, py] = housingPoint(g, -62 * D); tube([V(px, py + 4, z), V(px + 10, -outH - 20, z), V(outW + 20, -outH + 10, z), V(plenumX - 30, plenumY, z)], 20, plenumMat); }
-      else for (const q of [-1, 1]) tube([V(0.42 * R, -0.55 * R, z + q * (pitch / 2)), V(outW - 10, -0.5 * R, z + q * (pitch / 2 + 6)), V(plenumX - 30, plenumY, z + q * pitch * 0.3)], 13, plenumMat);
+      if (g.peripheral) { const [px, py] = housingPoint(g, -62 * D); tube([liner(V(px, py + 4, z), V(px + 3, -outH, z), 20, plenumMat), V(px + 10, -outH - 20, z), V(outW + 20, -outH + 10, z), V(plenumX - 30, plenumY, z)], 20, plenumMat); }
+      else for (const q of [-1, 1]) tube([liner(V(0.42 * R, -0.55 * R, z + q * (pitch / 2)), V(outW - 6, -0.5 * R, z + q * (pitch / 2 + 6)), 13, plenumMat), V(plenumX - 30, plenumY, z + q * pitch * 0.3)], 13, plenumMat);
     }
     put(new THREE.CylinderGeometry(34, 34, 50, 24).rotateX(Math.PI / 2), steel, body.clone().add(V(0, 0, -14)));
     if (!turbo) { tube([body, body.clone().add(V(0, 0, 50))], 24, dark); filter(body.clone().add(V(0, 0, 46)), FWD); }
@@ -187,12 +194,12 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
   // ---- exhaust and turbos ----
   sec = exhaustSide;
   const exits = zs.map(z => { const [x, y] = housingPoint(g, -112 * D); return V(x, y + 4, z); });
-  const turbos: THREE.Object3D[] = [], tips: THREE.Object3D[] = [];
+  const turboAt: THREE.Vector3[] = [], turbos: THREE.Object3D[] = [], tips: THREE.Object3D[] = [];
   if (nT) {
     const Ts = Array.from({ length: nT }, (_, t) => V(-0.3 * R, -outH - 125, nT === 1 ? 0 : (0.5 - t) * Math.max(pitch * 1.25, 1.9 * TB)));
     // front-mount intercooler: hot tank under the turbos, cold tank below the throttle body
     const zi = zFront + 215, ic = V(-30, -70, zi), Wi = 250;
-    const coreMat = std('#8f9294', 0.45, 0.8);
+    turboAt.push(...Ts); const coreMat = dress(std('#a9adb0', 0.6, 0.7), 'fins', 2);
     sec = chargeSide;
     put(new THREE.BoxGeometry(110, Wi, 26), coreMat, ic);
     for (let i = 0; i < 9; i++) put(new THREE.BoxGeometry(3, Wi, 32), comp, ic.clone().add(V((i / 8 - 0.5) * 100, 0, 0)));
@@ -210,7 +217,7 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
       tube([o, o.clone().add(V(0.32 * TB, 0, 0)), V(o.x + 0.3 * TB, side, o.z + 0.4 * TB), V(into.x, side, Math.max(o.z + 0.9 * TB, zi - 70)), into.clone().add(V(0, -40, -12)), into], 0.13 * TB, comp);
       sec = exhaustSide;
       const at = exits.reduce((a, p, k) => (Math.min(nT - 1, Math.floor((k * nT) / n)) === t ? [...a, p] : a), [] as THREE.Vector3[]);
-      for (const p of at) { const inlet = c.clone().add(V(0.05 * TB, 0.3 * TB, 0)); tube([p, V(p.x - 6, -outH - 14, p.z), inlet.clone().add(V(0, 0.22 * TB, (p.z - inlet.z) * 0.35)), inlet], 0.16 * TB, hot); }
+      for (const p of at) { const inlet = c.clone().add(V(0.05 * TB, 0.3 * TB, 0)); tube([liner(p, V(p.x - 4, -outH, p.z), 0.16 * TB, hot), V(p.x - 6, -outH - 14, p.z), inlet.clone().add(V(0, 0.22 * TB, (p.z - inlet.z) * 0.35)), inlet], 0.16 * TB, hot); }
     });
     sec = chargeSide;
     tube([coldTank, coldTank.clone().add(V(20, 36, 6)), V((coldTank.x + body.x) / 2, coldTank.y + 30, zi + 4), body.clone().add(V(0, 0, 55)), body], 0.14 * TB, comp);
@@ -219,11 +226,66 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
     const C0 = V(-outW * 0.75, -outH - 120, -stack / 2 - 105), end = V(C0.x - 60, C0.y - 30, C0.z - 430), ring = n > 2 ? 34 : 25;
     exits.forEach((p, k) => {
       const a = ((k + 0.5) / n) * Math.PI * 2, e1 = C0.clone().add(V(Math.cos(a) * ring, Math.sin(a) * ring, 0));
-      tube([p, V(p.x - 8, -outH - 16, p.z), V(e1.x + 26, -outH - 78 - 13 * (n - 1 - k), p.z - 46), e1.clone().add(V(0, 0, 60)), e1.clone().add(V(0, 0, -8))], 23, hot);
+      tube([liner(p, V(p.x - 4, -outH, p.z), 23, hot), V(p.x - 8, -outH - 16, p.z), V(e1.x + 26, -outH - 78 - 13 * (n - 1 - k), p.z - 46), e1.clone().add(V(0, 0, 60)), e1.clone().add(V(0, 0, -8))], 23, hot);
     });
     const cone = put(new THREE.CylinderGeometry(ring + 25, 33, 130, 36).rotateX(Math.PI / 2), hot, C0.clone().add(V(0, 0, -62))); void cone;
     tube([C0.clone().add(V(0, 0, -122)), C0.clone().add(V(-8, -4, -190)), end.clone().add(V(0, 0, 90)), end], 33, down, 'b'); tipAt(sec, end, tips);
   }
+
+  // ---- joints: a flange or a clamped coupler wherever two sections meet, so each keeps its own end when they part ----
+  const joints = new Map<THREE.Group, Bin>(), jb = (s: THREE.Group) => { let b = joints.get(s); if (!b) joints.set(s, (b = new Bin())); return b; }, UPX = V(1, 0, 0);
+  for (const z of zs) {
+    if (g.peripheral) { const [px] = housingPoint(g, -62 * D); jb(intakeSide).add(steel, new RoundedBoxGeometry(62, 9, 58, 2, 4), px + 3, -outH - 4, z); }
+    else for (const q of [-1, 1]) jb(intakeSide).add(plenumMat, new RoundedBoxGeometry(12, 40, 34, 2, 4), outW - 2, -0.5 * R, z + q * (pitch / 2 + 6));
+    jb(exhaustSide).add(hot, new RoundedBoxGeometry(60, 9, 56, 2, 4), housingPoint(g, -112 * D)[0] - 4, -outH - 4, z);
+  }
+  if (nT) {
+    const s = 0.13 * TB; couplerOn(jb(chargeSide), dark, steel, TB, body.clone().add(V(0, 0, 16)), FWD, 0.14 * TB);
+    turboAt.forEach((c, t) => {
+      const o = c.clone().add(V(0.34 * TB, 0, 0.36 * TB)); couplerOn(jb(chargeSide), dark, steel, TB, o.clone().add(V(0.08 * TB, 0, 0)), UPX, s);
+      vbandOn(jb(exhaustSide), steel, TB, c.clone().add(V(0, 0, -0.31 * TB)), FWD, 0.18 * TB);
+      // braided oil feed over the top of the bearing housing, drain back to the sump
+      const r = bundle(exhaustSide), m = c.clone().add(V(0, 0, 0.17 * TB)), wall = V(-outW * 0.55, -outH + 2, c.z + (t ? -0.5 : 0.62) * TB), feed = wall.clone().add(V(0.35 * TB, 0, 0.2 * TB));
+      for (const q of [wall, feed]) r.cyl(H.metal, q.clone().add(V(0, -5, 0)), V(0, 1, 0), 8, 12, 6);
+      r.run(H.braid, [feed, feed.clone().add(V(0, -26, 0)), m.clone().add(V(0.55 * TB, 0.35 * TB, 0.1 * TB)), m.clone().add(V(0.36 * TB, 0, 0)), m.clone().add(V(0.2 * TB, 0, 0))], 2.6); r.cyl(H.metal, m.clone().add(V(0.24 * TB, 0, 0)), UPX, 5, 9, 6);
+      r.run(H.rubber, [m.clone().add(V(-0.2 * TB, 0, 0)), m.clone().add(V(-0.45 * TB, 0.05 * TB, 0)), wall.clone().add(V(-0.1 * TB, -0.4 * TB, 0)), wall], 5.5); r.clamp(H.metal, m.clone().add(V(-0.33 * TB, 0.01 * TB, 0)), UPX, 5.5);
+    });
+  }
+  for (const [s, b] of joints) b.flush(s);
+
+  // ---- ignition: a coil bracket above the plugs, one lead per plug; fuel rail and loom on the intake; radiator hose ----
+  {
+    const fs = plugXs(g), r = bundle(shell), cx = outW * 0.8, cy = outH + 46, z1 = stack / 2, blue = ext('#2b6fb0', 0.6, 0.5, 0.1), tower = racing ? blue : H.plug;
+    r.box(H.metal, V(cx, outH + 14, 0), FWD, 60, 6, stack * 0.8, 2); for (const z of [-0.3, 0.3]) r.box(H.metal, V(cx, outH + 8, z * stack), V(0, 1, 0), 30, 10, 18, 2);
+    zs.forEach(z => {
+      r.box(H.plug, V(cx, cy - 6, z), FWD, 52, 44, fs.length * 24, 5);
+      fs.forEach((f, i) => {
+        const dz = (i - (fs.length - 1) / 2) * 22, T = V(cx, cy + 24, z + dz), boot = V(f * R, outH + 84, z);
+        r.cyl(tower, T, V(0, 1, 0), 7.5, 22, 12); r.cyl(H.plug, boot.clone().add(V(0, 6, 0)), V(0, 1, 0), 7, 16, 12);
+        r.run(H.wire, [boot, boot.clone().add(V(2, 26, dz * 0.2)), V((f * R + cx) / 2, outH + 122 + i * 4, z + dz * 0.7), T.clone().add(V(-4, 26, 0)), T], 3.6);
+      });
+      r.plug(H.plug, V(cx + 30, cy - 8, z), UPX); r.run(H.wire, [V(cx + 37, cy - 8, z), V(cx + 46, cy - 9, z - 4), V(cx + 50, cy - 14, z - 16)], 1.6, { around: 6, seg: 8 });
+    });
+    const lx = cx + 50, ly = cy - 14; r.run(H.loom, [V(lx, ly, z1 * 0.9), V(lx, ly, 0), V(lx, ly, -z1 * 0.95)], 3.4); r.plug(H.plug, V(lx, ly, -z1 * 0.95), FWD, 1.7); r.box(H.plug, V(lx, ly, z1 * 0.9), FWD, 10, 10, 6, 1);
+    for (const z of [-0.28, 0.28]) r.box(H.plug, V(lx - 12, ly - 8, z * stack), UPX, 5, 26, 34, 1);
+    // shaft position sensor at the front pulley, its lead up to the loom
+    const sx = V(-20, 78, z1 + 14); r.cyl(H.metal, sx, FWD, 9, 20, 14); r.plug(H.plug, sx.clone().add(V(0, 8, 8)), V(0, 1, 0)); r.run(H.wire, [sx.clone().add(V(0, 15, 8)), sx.clone().add(V(10, 40, 8)), V(outW * 0.5, outH + 14, z1 + 14), V(lx, ly - 4, z1 + 6), V(lx, ly, z1 * 0.86)], 1.8);
+    // thermostat neck on the front housing; the radiator is not on the stand, so its hose ends in a clamped plug
+    const n0 = V(outW * 0.62, 34, z1 + 8), end = V(outW * 0.95, 60, z1 + 150), c = r.run(H.rubber, [n0.clone().add(V(0, 0, 14)), n0.clone().add(V(4, 2, 50)), end.clone().add(V(-6, 0, -44)), end], 10.5, { around: 14 });
+    r.cyl(H.metal, n0.clone().add(V(0, 0, 12)), FWD, 10, 30, 20); r.clamp(H.metal, c.getPointAt(0.08), FWD, 10.5); r.cyl(H.plug, end, FWD, 10.2, 10, 20); r.clamp(H.metal, end.clone().add(V(0, 0, -10)), c.getTangentAt(0.95), 10.5);
+    // injector rail
+    const q = bundle(intakeSide), hard = jb(new THREE.Group()), y0 = -outH - 62, rail = racing ? V(outW * 0.42 - 26, -outH - 14, 0) : V((outW + plenumX) / 2 - 12, -0.43 * R + 46, 0), rl = stack * 0.92;
+    hard.add(steel, new THREE.CylinderGeometry(5, 5, rl, 16).rotateX(Math.PI / 2), rail.x, rail.y, 0);
+    for (const z of zs) for (const s of racing || g.peripheral ? [0] : [-1, 1]) {
+      const a = V(rail.x, rail.y, z + s * pitch * 0.36), b = racing ? V(a.x - 2, y0 + 14, a.z) : V(a.x - 2, -0.43 * R + 6, a.z), m = a.clone().lerp(b, 0.5);
+      hard.add(dark, new THREE.CylinderGeometry(4, 5, a.distanceTo(b), 12), 0, 0, 0, new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), b.clone().sub(a).normalize())).setPosition(m));
+      q.plug(H.plug, m.clone().add(V(8, 0, 0)), UPX, 0.75); q.run(H.wire, [m.clone().add(V(13, 0, 0)), m.clone().add(V(20, 2, -4)), V(rail.x + 14, rail.y + 8, a.z - 14)], 1.4, { around: 6, seg: 8 });
+    }
+    hard.flush(intakeSide);
+    const re = V(rail.x, rail.y, -rl / 2); q.run(H.loom, [V(rail.x + 14, rail.y + 8, rl / 2), V(rail.x + 14, rail.y + 8, 0), V(rail.x + 14, rail.y + 8, -rl / 2 - 8)], 2.8); q.plug(H.plug, V(rail.x + 14, rail.y + 8, -rl / 2 - 8), FWD, 1.2); q.box(H.plug, V(rail.x + 9, rail.y + 5, rl / 2 - 3), FWD, 16, 12, 5, 1);
+    q.run(H.braid, [re, re.clone().add(V(0, 0, -26)), re.clone().add(V(-30, 8, -44)), re.clone().add(V(-64, 4, -40))], 3.4); q.cyl(H.metal, re.clone().add(V(0, 0, -2)), FWD, 6, 9, 6); q.plug(H.plug, re.clone().add(V(-64, 4, -40)), UPX);
+  }
+  for (const [r, s] of jobs) r.flush(s);
 
   // test stand
   root.updateMatrixWorld(true);
@@ -262,7 +324,7 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
       for (const pl of plugs[k]) (pl.material as THREE.MeshStandardMaterial).emissiveIntensity = s.running && s.rpm > 50 && since < 25 ? 9 * (1 - since / 25) * flash : 0;
     }
     shaft.rotation.z = rotorShaft(g, s.theta, 0) * D;
-    if (racing) { ext += (trumpetExt(s.rpm) - ext) * Math.min(1, dt * (s.paused ? 0 : 7)); slide.position.x = TRAVEL * ext; }
+    if (racing) { reach += (trumpetExt(s.rpm) - reach) * Math.min(1, dt * (s.paused ? 0 : 7)); slide.position.x = TRAVEL * reach; }
     for (const c of chambers) {
       const pose = poses[c.k], ca = Math.cos(pose.a - p0.a), sa = Math.sin(pose.a - p0.a);
       const pos = c.geo.attributes.position.array as Float32Array;
@@ -288,8 +350,9 @@ export function buildRotary3D(e: EnginePreset, ind: InductionConfig): EngineRig 
       m.visible = m.opacity > 0.002; m.depthWrite = m.opacity > 0.97; m.needsUpdate = true;
     }
     for (const m of own) if (m instanceof THREE.MeshStandardMaterial) m.wireframe = v.mode === 'wire';
+    for (const { m, base } of faded) { m.opacity = v.mode === 'solid' ? 1 : v.mode === 'wire' ? 0.05 : castOpacity(base, v.block); m.visible = m.opacity > 0.002; m.depthWrite = m.opacity > 0.97; m.needsUpdate = true; }
     gasOn = v.gas;
-    piping.visible = v.piping;
+    piping.visible = v.piping; for (const s of softs) s.visible = v.wiring;
     stand.setVisible(v.stand);
   };
   return {

@@ -1,5 +1,6 @@
 import type { EnginePreset } from '../types/engine';
 import { ENGINES } from '../data/engines';
+import BrandLogo from './BrandLogo';
 import { compareFigures, type CompareFigures } from '../sim/compare';
 
 interface Props { engine: EnginePreset; rival: EnginePreset | null; setRival(e: EnginePreset | null): void }
@@ -35,8 +36,8 @@ export default function ComparePanel({ engine, rival, setRival }: Props) {
         <table className="cmp">
           <thead><tr>
             <td />
-            <th scope="col"><i className="solid" aria-hidden="true" />{nameOf(engine)}</th>
-            <th scope="col"><i className="dash" aria-hidden="true" />{nameOf(rival)}</th>
+            <th scope="col"><i className="solid" aria-hidden="true" /><BrandLogo engine={engine} size={20} />{nameOf(engine)}</th>
+            <th scope="col"><i className="dash" aria-hidden="true" /><BrandLogo engine={rival} size={20} />{nameOf(rival)}</th>
           </tr></thead>
           <tbody>{ROWS.map(([k, f]) => <tr key={k}><th scope="row">{k}</th><td className="num">{f(a)}</td><td className="num">{f(b)}</td></tr>)}</tbody>
         </table>

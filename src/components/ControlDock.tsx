@@ -110,6 +110,7 @@ export default function ControlDock(p: Props) {
           {!p.engine.electric && !p.engine.rotary && !p.engine.verticalShaft && toggle('fluids', p.engine.look.finned ? 'Oil flow' : 'Oil and coolant flow')}
           {!p.engine.rotary && toggle('valvetrain', p.engine.electric ? 'Reduction gears' : 'Cams and springs')}
           {toggle('piping', p.engine.electric ? 'Inverter and HV cables' : 'Intake, exhaust and turbos')}
+          {toggle('wiring', 'Wiring and hoses')}
           {toggle('stand', 'Stand and floor')}
           {toggle('bloom', 'Bloom')}
         </div>

@@ -29,8 +29,11 @@ export class Bin {
     q.translate(x, y, z); if (frame) q.applyMatrix4(frame);
     let l = this.geos.get(m); if (!l) this.geos.set(m, (l = [])); l.push(q);
   }
+  /** One mesh per material, added to `parent`. */
   flush(parent: THREE.Object3D) {
-    for (const [m, l] of this.geos) { parent.add(new THREE.Mesh(mergeGeometries(l)!, m)); l.forEach(g => g.dispose()); }
+    const out = new Map<THREE.Material, THREE.Mesh>();
+    for (const [m, l] of this.geos) { const o = new THREE.Mesh(mergeGeometries(l)!, m); parent.add(o); out.set(m, o); l.forEach(g => g.dispose()); }
+    return out;
   }
 }
 const cylZ = (r: number, len: number, seg = 20) => new THREE.CylinderGeometry(r, r, len, seg).rotateX(Math.PI / 2);

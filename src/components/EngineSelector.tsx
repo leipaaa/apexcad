@@ -39,7 +39,8 @@ export default function EngineSelector({ engine, onSelect }: Props) {
                 <div className="group-h">{n === -1 ? 'Rotary' : n === 0 ? 'Electric' : n === 1 ? 'Single cylinder' : `${n} cylinders`}</div>
                 {ENGINES.filter(e => kind(e) === n).map(e => (
                   <button key={e.id} role="option" aria-selected={e.id === engine.id} className={`card ${e.id === engine.id ? 'on' : ''}`} onClick={() => { onSelect(e); setOpen(false); btn.current?.focus(); }}>
-                    <span className="card-top"><b><BrandLogo engine={e} size={20} />{e.name}</b><span className="num">{e.peakHp.toLocaleString('en-US')} hp</span></span>
+                    {/* the emblem says the make, so the name is cut to the engine code */}
+                    <span className="card-top"><b><BrandLogo engine={e} size={20} />{e.name.slice(e.name.indexOf(' ') + 1)}</b><span className="num">{e.peakHp.toLocaleString('en-US')} hp</span></span>
                     <span className="card-car">{e.car}</span>
                     <span className="card-spec">{e.electric ? `${e.configLabel} · ${Math.round(e.peakHp * 0.7457)} kW · ${e.inductionLabel}` : `${e.configLabel} · ${(e.displacementCc / 1000).toFixed(e.displacementCc < 1000 ? 2 : 1)} L · ${e.inductionLabel}`}</span>
                   </button>

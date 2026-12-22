@@ -41,7 +41,7 @@ export default function App() {
   const [engine, setEngine] = useState<EnginePreset>(shared?.engine ?? ENGINES.find(e => e.id === 'k20c1')!);
   const cyls = useMemo(() => buildCylinders(engine), [engine]);
   const [induction, setInduction] = useState<InductionConfig>(() => shared?.induction ?? stockInduction(engine));
-  const [view, setView] = useState<ViewOptions>({ mode: 'xray', gas: true, fluids: true, valvetrain: true, piping: true, stand: true, mountFlex: true, bloom: true, block: 0.14 });
+  const [view, setView] = useState<ViewOptions>({ mode: 'xray', gas: true, fluids: true, valvetrain: true, piping: true, wiring: true, stand: true, mountFlex: true, bloom: true, block: 0.14 });
   const [activeCyl, setActiveCyl] = useState(0);
   const [camera, setCamera] = useState<{ preset: CameraPreset; nonce: number }>({ preset: 'iso', nonce: 0 });
   const [throttle, setThrottle] = useState(0);
