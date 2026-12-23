@@ -4,7 +4,7 @@
  *          volume tables sampled here off the same camshafts and firing schedule the 3D view uses;
  *  clip  – the user's own recordings (sampleEngine.ts), played granularly by that worklet, with the live events on top.
  * The main thread only posts parameters once a frame; the worklet smooths them. Saturation is in the worklet, the rest of
- * the master chain is here: dyno-bay convolution → 25 Hz DC blocker → compressor.
+ * the master chain is here: dyno-bay convolution → 25 Hz DC blocker → compressor → on/off fade.
  */
 // The worklet ships as its own file in public/: sandboxed hosts may refuse blob: worklet modules.
 
@@ -107,6 +107,8 @@ export interface AudioParams {
   scType: number; scLevel: number;            // 0 none, 1 Roots, 2 centrifugal, 3 twin-screw
   vol: number; bov: number; bovMode: number; regen?: number; torque?: number; knock: number;
   shiftCut: number; shiftPop: number; crackleHeat: number; lambda: number;
+  popOk?: number;                             // 1 while unburnt fuel may light (sim/drivetrain.ts canPop); left out = no pops
+  drag?: number;                              // how hard the car leans on the engine: 0 out of gear .. 1 in top
   lope: number;
   starter?: number;                           // 1 while the starter motor turns the engine (SimState.starter)
   burn?: number;                              // strength of this cycle against nominal (SimState.burn)
@@ -132,16 +134,24 @@ function bayIR(ctx: AudioContext) {
   return ir;
 }
 
+/** Time constants of the sound switching on and off, seconds. */
+const FADE_IN = 0.08, FADE_OUT = 0.025;
+
 export class EngineAudio {
   ctx?: AudioContext;
   node?: AudioWorkletNode;
   private ready?: Promise<void>;
+  private fade?: GainNode;
+  private wanted = false;
+  private sleep?: ReturnType<typeof setTimeout>;
   private voice?: EngineVoice;
   private source: AudioSource = 'synth';
   private clips = new ClipBank();
 
+  /** Turn the sound on. Call it from a click, tap or key press: browsers keep a context silent until then. */
   start() {
-    if (this.ready) { this.ctx?.resume(); return this.ready; }
+    this.wanted = true;
+    if (this.ready) { this.wake(); return this.ready; }
     const ctx = this.ctx = new AudioContext({ latencyHint: 'interactive' });
     this.ready = ctx.audioWorklet.addModule(new URL('engineWorkletV3.js', document.baseURI).href).then(() => {
       const node = new AudioWorkletNode(ctx, 'engine-v3', { outputChannelCount: [2] });
@@ -151,12 +161,16 @@ export class EngineAudio {
       const comp = ctx.createDynamicsCompressor();     // catches peaks only
       comp.threshold.value = -10; comp.knee.value = 10; comp.ratio.value = 2.5; comp.attack.value = 0.005; comp.release.value = 0.15;
       node.connect(dcBlock); node.connect(bay).connect(wet).connect(dcBlock);
-      dcBlock.connect(comp).connect(ctx.destination);
+      const fade = this.fade = ctx.createGain(); fade.gain.value = 0;
+      dcBlock.connect(comp).connect(fade).connect(ctx.destination);
       this.node = node;
       // whatever was chosen before the sound came on
       if (this.voice) node.port.postMessage({ voice: this.voice });
       this.postClips(); this.setSource(this.source);
-    });
+      // a hidden page runs no frames, so the engine would drone on at its last rpm
+      document.addEventListener('visibilitychange', () => { if (document.hidden) this.rest(); else if (this.wanted) this.wake(); });
+      if (this.wanted) this.wake(); else this.rest();
+    }).catch(err => { this.ready = undefined; this.wanted = false; ctx.close(); throw err; });      // the next press tries again
     return this.ready;
   }
 
@@ -173,5 +187,13 @@ export class EngineAudio {
   setClipRpm(i: number, rpm: number): ClipInfo[] { this.clips.setRpm(i, rpm); return this.postClips(); }
   private postClips() { this.node?.port.postMessage({ clips: this.clips.forWorklet }); return this.clips.infos; }
 
-  suspend() { this.ctx?.suspend(); }
+  /** Turn the sound off. */
+  suspend() { this.wanted = false; this.rest(); }
+
+  // setTargetAtTime starts from wherever the gain is by then, so a quick off and on never jumps
+  private wake() { clearTimeout(this.sleep); this.ctx?.resume(); this.fade?.gain.setTargetAtTime(1, this.ctx!.currentTime, FADE_IN); }
+  private rest() {
+    clearTimeout(this.sleep); this.fade?.gain.setTargetAtTime(0, this.ctx!.currentTime, FADE_OUT);
+    this.sleep = setTimeout(() => this.ctx?.suspend(), FADE_OUT * 8000);                           // −70 dB by then
+  }
 }

@@ -92,7 +92,7 @@ export default function ControlDock(p: Props) {
               <button className="btn" onClick={p.coldStart} title={p.engine.jet ? 'Shut down and go through the whole start sequence' : 'Stop, cool down to 20 °C and start again on the starter'}>Cold start</button>
               {!p.engine.jet && <button className="btn" onClick={() => p.soak(!p.cold)} title={p.cold ? 'Bring coolant and oil up to temperature in a few seconds' : 'Cool the whole engine down to 20 °C'}>{p.cold ? 'Warm up' : 'Cold soak'}</button>}
             </>}
-            <button className={`btn ${p.audioOn ? 'on' : ''}`} onClick={p.toggleAudio} aria-pressed={p.audioOn}>
+            <button className={`btn ${p.audioOn ? 'on' : ''}`} data-sound onClick={p.toggleAudio} aria-pressed={p.audioOn}>
               {p.audioOn ? <IconSoundOn /> : <IconSoundOff />}{p.audioOn ? 'Sound on' : 'Sound off'}
             </button>
             <input type="range" className="vol" min={0} max={1} step={0.01} value={p.volume} onChange={ev => p.setVolume(+ev.target.value)} aria-label="Volume" disabled={!p.audioOn} />

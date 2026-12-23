@@ -17,7 +17,7 @@ const OS = badge('O.S. Engines', '2F6FD0', 'M12 4C5.500 4 1 7.400 1 12s4.500 8 1
 
 const BRAND: Record<string, Mark> = {
   gcv160: siHonda, yz250: siYamahamotorcorporation, m8114: HARLEY, g16e: siToyota, r1cp4: siYamahamotorcorporation, k20c1: siHonda, '3sge': siToyota,
-  '13brew': siMazda, ej257: siSubaru, ea855: siAudi, '2jz': siToyota, rb26: siNissan, cummins67: CUMMINS, '9a1': siPorsche, vr38: siNissan, ls3: siChevrolet,
+  '13brew': siMazda, ej257: siSubaru, ea855: siAudi, '2jz': siToyota, rb26: siNissan, cummins67: CUMMINS, '9a1': siPorsche, vr38: siNissan, '4grfse': siToyota, ls3: siChevrolet,
   f136: siFerrari, voodoo: siFord, huracan: siLamborghini, f140ga: siFerrari, w16: siBugatti, tesla3d7: siTesla, i4m50: siBmw, taycan: siPorsche,
   s58: siBmw, s85: siBmw, hellcat: DODGE, r26b: siMazda, dfv: COSWORTH, trentxwb: siRollsroyce, ms500i: STIHL, b2104: OS, p912: siPorsche,
 };

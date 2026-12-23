@@ -229,6 +229,22 @@ const BASE: EnginePreset[] = [
     peakHp: 565, peakHpRpm: 6800, peakNm: 633, peakNmRpm: [3300, 5800], redline: 7100, idle: 750,
   },
   {
+    // Toyota 4GR-FSE: 2499 cc, 83 × 77 mm, 12.0:1, D-4 direct injection, 208 PS @ 6400 and 252 Nm @ 4800 (EEC, toyota-club.net); idle 650–750 rpm (repair manual).
+    // Gear ratios, 1,570 kg and Cd 0.28 are from IS 250 listings. shortcut: redline, rod length, torque shape and the car's frontal area are estimates.
+    id: '4grfse', fuelSystem: 'direct',
+    gearbox: { label: 'IS 250 6AT', ratios: [3.52, 2.042, 1.4, 1.0, 0.716, 0.586], final: 4.1, tyreM: 0.317, kg: 1570, cd: 0.28, area: 2.15, eta: 0.87, shiftS: 0.3, grip: 6.5 },
+    torqueShape: [[1000, 0.68], [2000, 0.83], [3000, 0.91], [3800, 0.965]],
+    sound: { pipeMs: [1.5, 1.6], muffler: 1150, rasp: 0.2, body: 145, lump: 0.04, formants: [255, 1050], sharp: 0.4, drive: 0.18, intake: 0.6, skew: 0.06, whistle: 0, crackle: 0.03, lope: 0 },
+    look: { block: '#a2a3a0', cover: '#1b1c1d', finish: 'satin', plenum: '#1d1e20', coils: 'strip' },
+    name: 'Toyota 4GR-FSE', car: 'Lexus IS 250 (XE20, 2005–2013)', layout: 'V', configLabel: '60° V6',
+    cylinders: 6, displacementCc: 2499, boreMm: 83, strokeMm: 77, rodMm: 147.5, compression: 12.0,
+    valvetrain: 'DOHC', valvesPerCyl: 4, valvetrainLabel: 'DOHC 24v, Dual VVT-i',
+    stockInduction: 'NA', stockBoostBar: 0, inductionLabel: 'Naturally aspirated, D-4 direct injection',
+    firingOrder: [1, 2, 3, 4, 5, 6], ...alternatingBanks(6, -30, 30, 0.28),
+    numberingNote: 'Toyota convention: odd cylinders on the right bank, even on the left. Even 120° intervals.',
+    peakHp: 205, peakHpRpm: 6400, peakNm: 252, peakNmRpm: [4800, 4800], redline: 6600, idle: 700,
+  },
+  {
     id: 'ls3', fuelSystem: 'port', torqueShape: [[1000, 0.8], [2000, 0.87], [3200, 0.93]], sound: { pipeMs: [4.4, 4.9], muffler: 650, rasp: 0.3, body: 85, lump: 0.22, formants: [115, 500], sharp: 0.5, drive: 0.5, intake: 0.35, skew: 0.85, whistle: 0, crackle: 0.1, lope: 0.4 }, look: { block: '#a1a29e', cover: '#151515', finish: 'satin', plenum: '#161616', coils: 'side', leads: '#c8501f' }, name: 'Chevrolet LS3', car: 'Chevrolet Corvette (C6, 2008–2013)', layout: 'V', configLabel: '90° V8 cross-plane',
     cylinders: 8, displacementCc: 6162, boreMm: 103.25, strokeMm: 92, rodMm: 154.9, compression: 10.7,
     valvetrain: 'OHV', valvesPerCyl: 2, valvetrainLabel: 'OHV pushrod 16v, single cam-in-block',
@@ -478,6 +494,8 @@ const HEADS: Record<string, [ValvetrainType, TimingDrive, CamCard]> = {
   cummins67: ['ohv-pushrod', 'gear-drive', cam(10.5, 11.5, 180, 195, 112, 116, 34, 34, 0, 0, { est })],
   '9a1': ['dohc-finger-follower', 'chain-front', cam(13, 12.4, 242, 236, 116, 110, 41, 34, 15, 15, { vvtIn: 30, vvtEx: 15, est })],
   vr38: ['dohc-bucket', 'chain-front', cam(10, 10, 208, 208, 120, 114, 37, 32, 16, 16, { vvtIn: 35, est })],
+  // timing published as intake −6..34° BTDC / 70..30° ABDC, exhaust 57..22° BBDC / 3..38° ATDC; lift and valve sizes estimated
+  '4grfse': ['dohc-finger-follower', 'chain-front', cam(9.8, 9.6, 206, 202, 128, 117, 33, 27.5, 15, 15, { vvtIn: 40, vvtEx: 35, est })],
   ls3: ['ohv-pushrod', 'chain-front', cam(14, 13.26, 204, 211, 117, 117, 55, 40.4, 15)],
   f136: ['dohc-bucket', 'chain-front', cam(11, 10.5, 228, 224, 116, 110, 37, 31, 17, 17, { vvtIn: 30, vvtEx: 20, est })],
   voodoo: ['dohc-finger-follower', 'chain-front', cam(14, 14, 232, 232, 118, 114, 38, 32, 15, 15, { vvtIn: 30, vvtEx: 20, est })],
@@ -503,7 +521,7 @@ const ERAS: Record<string, Partial<EnginePreset>[]> = {
 /** Flywheel, clutch and (automatic) flexplate + converter: kg, rim radius mm. The mass is set so that idle to redline in neutral takes as long as on the real engine. */
 const FLYWHEEL: Record<string, [number, number]> = {
   gcv160: [4.85, 75], yz250: [1.32, 55], ms500i: [0.145, 42], b2104: [0.06, 17], m8114: [6.45, 150], g16e: [12.5, 120], r1cp4: [2.3, 70], k20c1: [14.7, 125], '3sge': [6.9, 125],
-  '13brew': [6.8, 135], ej257: [13.5, 130], ea855: [18.9, 130], '2jz': [14.4, 140], rb26: [8.7, 140], cummins67: [105, 190], '9a1': [12.8, 130], vr38: [18.4, 135], ls3: [20.9, 155],
+  '13brew': [6.8, 135], ej257: [13.5, 130], ea855: [18.9, 130], '2jz': [14.4, 140], rb26: [8.7, 140], cummins67: [105, 190], '9a1': [12.8, 130], vr38: [18.4, 135], '4grfse': [12.5, 130], ls3: [20.9, 155],
   f136: [11.6, 130], voodoo: [12.3, 150], huracan: [13.5, 125], f140ga: [14.7, 130], w16: [54, 150], s58: [21.5, 130], s85: [15, 115], hellcat: [41.7, 165], r26b: [21.6, 105], dfv: [7.6, 92], p912: [15, 110],
 };
 export const ENGINES: EnginePreset[] = BASE.map(b => {

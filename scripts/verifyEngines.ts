@@ -24,6 +24,7 @@ const DOC: Record<string, { order: string; gaps?: number[]; pins?: number; note?
   ej257: { order: '1-3-2-4', gaps: [180], pins: 180, note: 'boxer' }, ea855: { order: '1-2-4-5-3', gaps: [144] },
   '2jz': { order: '1-5-3-6-2-4', gaps: [120] }, rb26: { order: '1-5-3-6-2-4', gaps: [120] }, s58: { order: '1-5-3-6-2-4', gaps: [120] }, cummins67: { order: '1-5-3-6-2-4', gaps: [120] },
   '9a1': { order: '1-6-2-4-3-5', gaps: [120], pins: 180, note: 'boxer' }, vr38: { order: '1-2-3-4-5-6', gaps: [120], pins: 60 },
+  '4grfse': { order: '1-2-3-4-5-6', gaps: [120], pins: 60 },
   ls3: { order: '1-8-7-2-6-5-4-3', gaps: [90], pins: 0, note: 'cross-plane' }, hellcat: { order: '1-8-4-3-6-5-7-2', gaps: [90], pins: 0, note: 'cross-plane' },
   f136: { order: '1-5-3-7-4-8-2-6', gaps: [90], pins: 0, note: 'flat-plane' }, voodoo: { order: '1-5-4-8-3-7-2-6', gaps: [90], pins: 0, note: 'flat-plane' }, dfv: { order: '1-8-3-6-4-5-2-7', gaps: [90], pins: 0, note: 'flat-plane' },
   huracan: { order: '1-6-5-10-2-7-3-8-4-9', gaps: [90, 54], pins: 0, note: 'odd-fire' }, s85: { order: '1-6-5-10-2-7-3-8-4-9', gaps: [90, 54], pins: 0, note: 'odd-fire' },

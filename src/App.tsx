@@ -6,7 +6,7 @@ import { buildCylinders } from './sim/kinematics';
 import { advance, gearboxOf, newSimState, shiftTo, tick } from './sim/physics';
 import { isCord, starterOf } from './sim/starter';
 import { LBF } from './sim/turbofan';
-import { defaultTune } from './sim/drivetrain';
+import { canPop, defaultTune } from './sim/drivetrain';
 import { isTurbo } from './sim/dyno';
 import { emitFrame } from './sim/bus';
 import { decodeBuild } from './sim/shareBuild';
@@ -17,7 +17,8 @@ import CylinderCutaway2D from './components/CylinderCutaway2D';
 import FiringOrderPanel from './components/FiringOrderPanel';
 import DynoChart from './components/DynoChart';
 import ControlDock, { Pedal, Seg } from './components/ControlDock';
-import { IconClose, IconSoundOn } from './components/icons';
+import SceneHud from './components/SceneHud';
+import { IconClose, IconExpand, IconShrink, IconSoundOn } from './components/icons';
 import BrandLogo from './components/BrandLogo';
 import EngineSelector from './components/EngineSelector';
 import ValveTimingLab from './components/ValveTimingLab';
@@ -49,12 +50,14 @@ export default function App() {
   const [activeCyl, setActiveCyl] = useState(0);
   const [camera, setCamera] = useState<{ preset: CameraPreset; nonce: number }>({ preset: 'iso', nonce: 0 });
   const [throttle, setThrottle] = useState(0);
+  const [bench, setBench] = useState(true);       // the full workbench; off = the engine alone, fullscreen
   const [audioOn, setAudioOn] = useState(false);
   const [audioFail, setAudioFail] = useState(false);
   const [volume, setVolume] = useState(0.6);
   const [tune, setTuneState] = useState<Tune>(() => shared?.tune ?? defaultTune(engine));
   const sim = useRef<SimState>(newSimState(engine));
   const [tele, setTele] = useState<SimState>(() => ({ ...sim.current }));
+  const shown = useMemo(() => (bench ? view : { ...view, fluids: false }), [bench, view]);   // the coloured coolant and oil dots stay on the workbench
   const pedal = useRef(false);
   const [pedalDown, setPedalDown] = useState(false);
   const [lab, setLab] = useState(false);          // Valve Timing Lab replaces firing order + dyno
@@ -106,6 +109,7 @@ export default function App() {
           revLimiterCut: s.limiter ? 1 : 0, exhaustMode: L.tune.exhaustMode, uelEnabled: L.tune.uel ? 1 : 0, vtec: s.vtec ? 1 : 0,
           regen: s.torqueNm < -1 ? 1 : 0, torque: Math.abs(s.torqueNm) / L.engine.peakNm, vol: L.volume * Math.min(1, 0.4 + s.timeScale),
           bov: s.bovEvent, bovMode: L.tune.flutter ? 1 : 0, knock: s.knock, shiftCut: s.shiftT > 0 ? 1 : 0, shiftPop: s.shiftPop,
+          popOk: canPop(s, L.engine) ? 1 : 0, drag: s.gear > 0 && s.shiftT <= 0 && s.clutchT <= 0 ? s.gear / (gearboxOf(L.engine, L.tune)?.ratios.length ?? s.gear) : 0,
           crackleHeat: Math.min(1, Math.max(0, (s.headerC - 300) / 600)), lambda: s.lambda,
           lope: lopeOf(L.engine, L.tune.cam), starter: s.starter ? 1 : 0, burn: s.burn, stKind: STARTER_CODE[starterOf(L.engine, L.tune)], pinion: s.pinion, cord: s.cord, startEvt: s.startEvt,
           ...(s.jet ? { n1: s.jet.n1 / 100 * slow, n2: s.jet.n2 / 100 * slow, n3: s.jet.n3 / 100 * slow, duct: s.jet.duct / 38, sav: s.jet.sav ? 1 : 0, lit: s.jet.lit } : null), exAdv: s.exAdv, inAdv: s.inAdv, evLock: s.evLock,
@@ -131,6 +135,35 @@ export default function App() {
     if (audioOn) { audio.suspend(); setAudioOn(false); return; }
     try { await audio.start(); setAudioOn(true); } catch (err) { console.warn('audio unavailable', err); setAudioFail(true); }
   };
+  // browsers allow sound only after a click, tap or key press: the first one turns it on, unless it is on a sound button, which decides for itself
+  useEffect(() => {
+    const kinds = ['pointerdown', 'pointerup', 'keydown'] as const;
+    const stop = () => { for (const k of kinds) removeEventListener(k, first, true); };
+    const first = (ev: Event) => {
+      if (ev instanceof KeyboardEvent && !['Space', 'ArrowUp', 'KeyE'].includes(ev.code)) return;
+      if ((ev.target as Element).closest?.('[data-sound]')) return stop();
+      if (navigator.userActivation && !navigator.userActivation.isActive) return;      // a finger going down does not count yet, lifting it does
+      stop(); audio.start().then(() => setAudioOn(true), err => console.warn('audio unavailable', err));
+    };
+    for (const k of kinds) addEventListener(k, first, true);
+    return stop;
+  }, []);
+
+  /** Workbench ↔ fullscreen scene. The camera frames the engine again for the new shape of the view. */
+  const full = useRef(false);
+  const setFull = useCallback((on: boolean) => {
+    if (full.current === on) return;
+    full.current = on; setBench(!on); setTool(null); setCamera(c => ({ preset: 'iso', nonce: c.nonce + 1 }));
+    // iPhones and some embedded pages have no real fullscreen: the scene then fills the browser window instead
+    if (on) document.documentElement.requestFullscreen?.().then(() => { if (!full.current) return document.exitFullscreen(); }).catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }, []);
+  // Esc in real fullscreen never reaches the page as a key, the browser just leaves
+  useEffect(() => {
+    const left = () => { if (!document.fullscreenElement) setFull(false); };
+    document.addEventListener('fullscreenchange', left);
+    return () => document.removeEventListener('fullscreenchange', left);
+  }, [setFull]);
 
   const selectEngine = (e: EnginePreset, keepCamera = false) => {
     const prev = sim.current;
@@ -165,6 +198,8 @@ export default function App() {
       if (ev.code === 'Space') { if (!ev.repeat) setPedal(true); ev.preventDefault(); }
       if (ev.code === 'ArrowUp') setThrottle(t => Math.min(1, t + 0.05));
       if (ev.code === 'ArrowDown') setThrottle(t => Math.max(0, t - 0.05));
+      if (ev.code === 'KeyF' && !ev.repeat) setFull(!full.current);
+      if (ev.code === 'Escape') setFull(false);
       if (ev.code === 'KeyP') sim.current.paused = !sim.current.paused;
       if (ev.code === 'KeyE') shift(sim.current.gear + 1);
       if (ev.code === 'KeyQ') shift(sim.current.gear - 1);
@@ -177,7 +212,7 @@ export default function App() {
     const lost = () => { setPedal(false); sim.current.brake = false; };   // no keyup arrives once the window has lost focus
     addEventListener('keydown', down); addEventListener('keyup', up); addEventListener('blur', lost); addEventListener('pointerdown', pointer);
     return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('blur', lost); removeEventListener('pointerdown', pointer); };
-  }, [setPedal, shift]);
+  }, [setPedal, shift, setFull]);
 
   const e = engine;
   const showLab = lab && !!e.cam;
@@ -232,11 +267,11 @@ export default function App() {
     ['Peak torque', `${e.peakNm.toLocaleString('en-US')} Nm @ ${e.peakNmRpm[0] === e.peakNmRpm[1] ? e.peakNmRpm[0].toLocaleString('en-US') : `${e.peakNmRpm[0].toLocaleString('en-US')}–${e.peakNmRpm[1].toLocaleString('en-US')}`}`],
   ];
   return (
-    <div className="app">
+    <div className={bench ? 'app' : 'app scene'}>
       <header>
         <h1 className="logo" aria-label="ApexCAD">Apex<b>CAD</b></h1>
         <EngineSelector engine={e} onSelect={selectEngine} />
-        <dl className="specs">
+        {bench && <><dl className="specs">
           {specs.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
         </dl>
         <div className="tools">
@@ -248,13 +283,16 @@ export default function App() {
               addClip={(f, rpm) => audio.addClip(f, rpm)} removeClip={i => audio.removeClip(i)} setClipRpm={(i, rpm) => audio.setClipRpm(i, rpm)} />
           </ToolDrawer>
           <CopyBuildLink engine={e} induction={induction} tune={tune} />
-        </div>
+        </div></>}
+        <button className="btn full-btn" onClick={() => setFull(bench)} title={bench ? 'Shortcut: F' : 'Shortcut: Esc or F'}>
+          {bench ? <><IconExpand />Fullscreen</> : <><IconShrink />Exit fullscreen<kbd className="kbd-desk">Esc</kbd></>}
+        </button>
       </header>
 
       <main>
         <div className="panel view3d">
-          <EngineViewport3D engine={e} cyls={cyls} induction={induction} view={view} activeCyl={activeCyl} camera={camera} inspect={inspect} starter={starterOf(e, tune)} onPickCylinder={pick} />
-          <div className="vp-top">
+          <EngineViewport3D engine={e} cyls={cyls} induction={induction} view={shown} activeCyl={activeCyl} camera={camera} inspect={inspect} starter={starterOf(e, tune)} onPickCylinder={pick} clean={!bench} />
+          {bench && <><div className="vp-top">
             {e.jet ? (
               <div className="overlay-legend" aria-label="Shaft colours">
                 <span><i style={{ background: SHAFT.n1 }} />N1 fan + LPT</span><span><i style={{ background: SHAFT.n2 }} />N2 IPC + IPT</span><span><i style={{ background: SHAFT.n3 }} />N3 HPC + HPT</span>
@@ -283,7 +321,7 @@ export default function App() {
           {hintOpen && (
             <div className="hint" role="note">
               <p>Hold <kbd className="kbd-desk">Space</kbd><span className="kbd-desk"> or </span>the pedal {e.jet ? 'for TOGA, or pick a lever detent. The fan takes about six seconds to spool up.' : <>to {e.electric ? e.electric.rotor === 'eesm' ? 'accelerate. Let go to coast, hold B to regen.' : 'accelerate. Let go to regen-brake.' : e.rotary ? 'rev. Q / E shift gears.' : 'rev. Tap any cylinder to inspect it.'}</>}</p>
-              {!audioOn && <button className="btn on" onClick={toggleAudio}><IconSoundOn />Turn on sound</button>}
+              {!audioOn && <button className="btn on" data-sound onClick={toggleAudio}><IconSoundOn />Turn on sound</button>}
               <button className="btn icon-only ghost" onClick={() => setHintOpen(false)} aria-label="Dismiss"><IconClose /></button>
             </div>
           )}
@@ -293,9 +331,9 @@ export default function App() {
             </div>
           )}
           <div className="overlay-hint">Drag to orbit · right-drag to pan · scroll to zoom{e.verticalShaft ? ' · vertical crankshaft, as fitted to the mower' : ''}</div>
-          {e.id === 'b2104' && <ScaleBadge engine={e} />}
+          {e.id === 'b2104' && <ScaleBadge engine={e} />}</>}
         </div>
-        <div className={`side ${showLab ? 'with-lab' : stress && !e.electric && !e.rotary && !e.jet ? 'with-stress' : ''}`}>
+        {bench && <div className={`side ${showLab ? 'with-lab' : stress && !e.electric && !e.rotary && !e.jet ? 'with-stress' : ''}`}>
           {e.jet ? (
             <>
               <div className="panel cut">
@@ -358,10 +396,11 @@ export default function App() {
             <div className="panel-h"><BrandLogo engine={e} size={18} /><h2>{e.jet ? 'Thrust' : 'Dyno'}</h2><span>{e.jet ? `${e.name} ${e.eraLabel}, dashed line is the other rating` : rival ? `${e.name}, dashed line is ${rival.name}` : e.electric ? (e.electric.front ? 'both motors, against rear rotor speed' : 'motor shaft, before the 9:1 gear') : `${e.name}, dashed line is stock`}</span></div>
             {e.jet ? <ThrustChart engine={e} /> : <DynoChart engine={e} induction={induction} cam={tune.cam} rival={rival?.jet ? null : rival} />}
           </div>}
-        </div>
+        </div>}
       </main>
 
-      <TelemetryStrip engine={e} s={tele} tune={tune} induction={induction} />
+      {!bench && <SceneHud unit={e.jet ? 'rpm · fan' : 'rpm'} gear={tele.gear} audioOn={audioOn} toggleAudio={toggleAudio} pedalDown={pedalDown} setPedal={setPedal} />}
+      {bench && <><TelemetryStrip engine={e} s={tele} tune={tune} induction={induction} />
       <ControlDock
         engine={e}
         throttle={throttle} setThrottle={setThrottle} setPedal={setPedal} pedalDown={pedalDown}
@@ -378,11 +417,11 @@ export default function App() {
         gear={tele.gear} shift={shift}
         tune={tune} setTune={setTune} setBrake={d => { sim.current.brake = d; }} clutchKick={() => { sim.current.clutchT = 0.3; }}
         audioOn={audioOn} toggleAudio={toggleAudio} volume={volume} setVolume={setVolume}
-      />
+      /></>}
       {audioFail && <p className="toast" role="alert">Sound could not start. Check that this browser allows audio, then try again.</p>}
-      <div className="mobile-drive">
+      {bench && <div className="mobile-drive">
         <span className="num">{Math.round(tele.rpm).toLocaleString('en-US')}<small> rpm</small></span>
-        <button className={`btn icon-only ${audioOn ? 'on' : ''}`} onClick={toggleAudio} aria-label={audioOn ? 'Sound off' : 'Sound on'}><IconSoundOn /></button>
+        <button className={`btn icon-only ${audioOn ? 'on' : ''}`} data-sound onClick={toggleAudio} aria-label={audioOn ? 'Sound off' : 'Sound on'}><IconSoundOn /></button>
         {gearboxOf(e, tune) && (
           <span className="m-gear">
             <button className="btn icon-only" onClick={() => shift(sim.current.gear - 1)} aria-label="Shift down">−</button>
@@ -391,7 +430,7 @@ export default function App() {
           </span>
         )}
         <Pedal down={pedalDown} setPedal={setPedal} compact />
-      </div>
+      </div>}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import type { CylinderGeom, EnginePreset, Gearbox, InductionConfig, SimState, Tune } from '../types/engine.ts';
 import { boostAt, hpFrom, isTurbo, stockTorque, torqueWith } from './dyno.ts';
 import { cyclePhase } from './kinematics.ts';
-import { autoShift, defaultTune, gearboxOf, sprint, wheelRpm } from './drivetrain.ts';
+import { autoShift, defaultTune, gearboxOf, popStep, sprint, wheelRpm } from './drivetrain.ts';
 import { ecuStep, fuelSystemOf } from './fuelEcu.ts';
 import { stepStarter } from './starter.ts';
 import { coldness, thermalStep } from './thermals.ts';
@@ -17,7 +17,7 @@ export const newSimState = (e: EnginePreset): SimState => ({
   vtec: false, torqueNm: 0, powerHp: 0, activeCyl: 0, lastFired: 0, coolantC: e.electric ? 45 : 90, egtC: e.electric ? 40 : 450, bovEvent: 0, prevThrottle: 0,
   pedal: 0, air: 0.1, shutT: 9, overrun: false, puddle: 0, cutAt: 0, acc: 0, alpha: 0, revT: -1, freeRev: 0,
   starterT: 9, pinion: 0, cord: 0, tugs: 0, yanks: 0, startEvt: 0, jet: e.jet && newJet(e.jet),
-  gear: e.electric?.gears ? 1 : 0, speedMs: 0, exc: 0, evLock: e.electric?.gears ? 0 : 1, shiftT: 0, shiftPop: 0, clutchT: 0, brake: false, launch: false, sprintT: -1, t100: 0, t200: 0,
+  gear: e.electric?.gears ? 1 : 0, speedMs: 0, exc: 0, evLock: e.electric?.gears ? 0 : 1, shiftT: 0, shiftPop: 0, loadT: 0, popT: 0, clutchT: 0, brake: false, launch: false, sprintT: -1, t100: 0, t200: 0,
   lambda: 1, knock: 0, knockMargin: 1, fuelGs: 0, fuelLh: 0, duty: 0, sparkBtdc: 10, headerC: e.electric ? 40 : 300, chargeC: 30, flame: 0, soot: 0,
   oilC: 95, oilBar: e.jet ? 2.8 : 1.3, warming: false, vapor: 0, starter: false, crankT: 0, runT: 99, restart: false, w: 0, seal: 1, reactNm: 0, mapBar: e.electric || e.jet ? 0 : -0.6, burn: 1,
   cams: e.cam && camSet(e, STOCK_LAB), vvtIn: 0, vvtEx: 0, inAdv: 0, exAdv: 0, pins: [], clearIn: 9, clearEx: 9,
@@ -72,6 +72,7 @@ export function stepPhysics(s: SimState, e: EnginePreset, ind: InductionConfig, 
   if (e.electric) { stepMotor(s, e, dt, t); s.starterT += dt; sprint(s, e, dt); return; }
   const inertia = crankInertia(e, t.flywheel), rpm0 = s.rpm, rough = camRough(e, t.cam);
   if (s.running) s.runT += dt;
+  popStep(s, e, dt);
   const turbo = isTurbo(ind.kind);
   const gbAny = t.mode === 'road' ? gearboxOf(e, t) : null;
   if (!gbAny) { s.gear = 0; s.shiftT = 0; s.clutchT = 0; s.speedMs = 0; s.sprintT = -1; }   // out of the car

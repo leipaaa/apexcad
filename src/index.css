@@ -416,6 +416,37 @@ select { background: var(--panel-2); border: 1px solid var(--line-2); border-rad
   .build-link { position: static; }
   .build-url { left: 0; width: auto; }
 }
+/* ---------- the fullscreen scene: the engine alone, edge to edge ---------- */
+html:has(.app.scene), body:has(.app.scene) { overflow: hidden; overscroll-behavior: none; }
+.app.scene { position: fixed; inset: 0; display: block; width: 100vw; height: 100vh; height: 100dvh; padding: 0; overflow: hidden; }
+.scene main { position: absolute; inset: 0; display: block; }
+.scene .view3d { height: 100%; border: 0; border-radius: 0; }
+/* vignette: the corners fall away, the engine stays in the light */
+.scene .view3d::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 75% 75% at 50% 48%, transparent 45%, rgba(4, 5, 7, 0.62) 100%); }
+.scene header { position: absolute; z-index: 10; inset: 0 0 auto; min-height: 0; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; pointer-events: none; }
+.scene header > * { pointer-events: auto; }
+.scene .logo { position: absolute; clip-path: inset(50%); pointer-events: none; }
+.scene .sel-btn, .scene .full-btn { background: transparent; border-color: transparent; color: var(--ink-2); }
+.scene .full-btn { border-color: rgba(255, 255, 255, 0.16); }
+.scene .sel-btn:hover, .scene .full-btn:hover { background: rgba(255, 255, 255, 0.05); border-color: transparent; color: var(--ink); }
+.scene .sel-name { font-size: 15px; font-weight: 600; }
+.scene .sel-car { color: var(--muted); }
+.scene .selector { flex: 0 1 auto; }
+.scene .sel-btn { max-width: 100%; grid-template-columns: 28px minmax(0, auto) 20px; }
+.scene .sel-name, .scene .sel-car { overflow: hidden; text-overflow: ellipsis; }
+.full-btn { flex: none; white-space: nowrap; }
+.hud { position: absolute; z-index: 5; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 20px; }
+.hud p { margin: 0; text-align: center; font-size: 22px; line-height: 1.1; white-space: nowrap; }
+.hud .num { display: inline-block; min-width: 5.4ch; text-align: right; }
+.hud small { color: var(--muted); font-size: 12px; }
+.hud-bar { height: 2px; margin-top: 8px; border-radius: 1px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.hud-bar i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.hud-btn, .hud .pedal { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: 22px; background: transparent; box-shadow: none; color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer; transition: background 140ms var(--ease), color 140ms; }
+.hud-btn:hover, .hud .pedal:hover { background: rgba(255, 255, 255, 0.06); border-color: transparent; color: var(--ink); }
+.hud .pedal.down { transform: none; background: rgba(229, 50, 45, 0.18); color: var(--accent-ink); }
+.hud .pedal { white-space: nowrap; }
+.hud .pedal-grip { display: none; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

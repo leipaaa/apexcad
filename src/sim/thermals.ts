@@ -1,4 +1,5 @@
 import type { EnginePreset, SimState } from '../types/engine.ts';
+import { canPop } from './drivetrain.ts';
 
 const AMBIENT = 20, WARM_COOLANT = 90, WARM_OIL = 95;
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
@@ -52,7 +53,7 @@ export function thermalStep(s: SimState, e: EnginePreset, dt: number, e85: boole
   s.chargeC += (charge - s.chargeC) * Math.min(1, dt * (charge > s.chargeC ? 0.12 : 0.05));
   // unburnt fuel lighting in the hot exhaust
   const hot = Math.min(1, Math.max(0, (s.headerC - 350) / 400));
-  const overrun = s.running && s.throttle < 0.08 && s.rpm > e.redline * 0.5 && !e.diesel;
+  const overrun = s.running && s.throttle < 0.08 && s.rpm > e.redline * 0.5 && !e.diesel && canPop(s, e);
   let lit = 0;
   if (overrun) lit = hot * (0.25 + e.sound.crackle * 0.75);
   if (s.running && (s.limiter || s.launch)) lit = Math.max(lit, 0.4 + 0.6 * hot);

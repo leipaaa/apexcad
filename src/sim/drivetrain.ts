@@ -46,13 +46,25 @@ export function gearboxOf(e: EnginePreset, t?: Pick<Tune, 'box' | 'custom'>): Ge
 /** Engine rpm the wheels would force in a gear at a road speed. */
 export const wheelRpm = (gb: Gearbox, gear: number, v: number) => (v / gb.tyreM) * gb.ratios[gear - 1] * gb.final * 60 / (2 * Math.PI);
 
+// ---- exhaust pops, to taste: how open the throttle must have been and for how long (s), and how long afterwards a shift or an overrun may still pop (s)
+const POP_THROTTLE = 0.4, POP_LOAD_S = 0.15, POP_SHIFT_S = 0.4, POP_OVERRUN_S = 2;
+/** Below this speed there is too little fuel and heat in the pipe to light. */
+export const popRpm = (e: EnginePreset) => Math.max(2500, e.idle * 2, e.redline * 0.4);
+/** Remember the last real pull. Idling, blipping at low revs or changing gear off the throttle never arms a pop. */
+export function popStep(s: SimState, e: EnginePreset, dt: number) {
+  s.loadT = s.running && s.throttle > POP_THROTTLE && s.rpm > popRpm(e) ? s.loadT + dt : 0;
+  s.popT = !s.running ? 0 : s.loadT >= POP_LOAD_S ? POP_OVERRUN_S : Math.max(0, s.popT - dt);
+}
+/** May the exhaust pop right now? `within` = seconds since the pull ended. */
+export const canPop = (s: SimState, e: EnginePreset, within = POP_OVERRUN_S) => s.popT > POP_OVERRUN_S - within && s.rpm > popRpm(e);
+
 /** Request a gear. Refuses a downshift that would over-rev the engine. Returns whether it was accepted. */
 export function shiftTo(s: SimState, e: EnginePreset, gear: number, t?: Pick<Tune, 'box' | 'custom'>) {
   const gb = gearboxOf(e, t);
   if (!gb || gear < (e.electric ? 1 : 0) || gear > gb.ratios.length || gear === s.gear) return false;
   if (gear > 0 && wheelRpm(gb, gear, s.speedMs) > e.redline * 1.04) return false;
   if (gear > s.gear && s.gear > 0 && !e.electric) {
-    s.shiftPop++;                                   // spark cut on the upshift lights fuel in the header
+    if (canPop(s, e, POP_SHIFT_S)) s.shiftPop++;    // spark cut in the middle of a pull lights fuel in the header
     if (s.boostBar > 0.3) s.bovEvent++;
   }
   s.gear = gear; s.shiftT = e.electric ? 0 : gear === 0 || s.speedMs < 0.3 ? 0 : gb.shiftS ?? 0.22;

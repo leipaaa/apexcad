@@ -50,21 +50,28 @@ interface Props {
   engine: EnginePreset; cyls: CylinderGeom[]; induction: InductionConfig; view: ViewOptions; inspect: InspectOptions; starter: StarterKind;
   activeCyl: number; camera: { preset: CameraPreset; nonce: number };
   onPickCylinder(i: number): void;
+  /** The engine alone, filling the window: more room around it, and every swipe and wheel turn is the camera's. */
+  clean: boolean;
 }
 
-export default function EngineViewport3D({ engine, cyls, induction, view, inspect, starter, activeCyl, camera, onPickCylinder }: Props) {
+const DAMPING = 0.08;   // orbit glide: share of the remaining motion taken per 1/60 s
+
+export default function EngineViewport3D({ engine, cyls, induction, view, inspect, starter, activeCyl, camera, onPickCylinder, clean }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const ctx = useRef<{
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; cam: THREE.PerspectiveCamera; controls: OrbitControls;
     /** Compile the new engine's shaders off the main thread; until then the last picture stays up and the page stays responsive. */
     warm(rig: EngineRig): void;
+    /** Pose of the last camera preset for the view's present shape; gone once the user has moved the camera. */
+    aim?(): { pos: THREE.Vector3; target: THREE.Vector3 };
+    touch(): void;
     rig?: EngineRig; fly?: CameraMove; stage: THREE.Group;
     explode: ReturnType<typeof createExplodedView>; clip: ReturnType<typeof createClipPlane>;
     mount: THREE.Group; fx: THREE.Group; flames: THREE.Sprite[]; soot: THREE.Sprite[]; vapor: THREE.Sprite[];
   } | null>(null);
-  const liveRef = useRef({ engine, cyls, view, inspect });
-  liveRef.current = { engine, cyls, view, inspect };
+  const liveRef = useRef({ engine, cyls, view, inspect, clean });
+  liveRef.current = { engine, cyls, view, inspect, clean };
   const pickRef = useRef(onPickCylinder);
   pickRef.current = onPickCylinder;
 
@@ -104,14 +111,14 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     cam.position.set(6, 4, 7);
     const controls = new OrbitControls(cam, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
-    controls.addEventListener('start', () => { if (ctx.current) ctx.current.fly = undefined; });   // the user takes over
+    controls.dampingFactor = DAMPING;
+    controls.addEventListener('start', () => { if (ctx.current) ctx.current.fly = ctx.current.aim = undefined; });   // the user takes over
     // in the one-column layout the page scrolls: vertical swipes and the wheel belong to it, until a click in the view hands the wheel over
     const page = matchMedia('(max-width: 1180px)');
     let engaged = false, seen = true;
-    const touch = () => { renderer.domElement.style.touchAction = page.matches ? 'pan-y' : 'none'; };
+    const touch = () => { renderer.domElement.style.touchAction = page.matches && !liveRef.current.clean ? 'pan-y' : 'none'; };
     const engage = () => { engaged = true; }, release = () => { engaged = false; };
-    const wheel = (ev: WheelEvent) => { controls.enableZoom = !page.matches || engaged || ev.ctrlKey; };
+    const wheel = (ev: WheelEvent) => { controls.enableZoom = liveRef.current.clean || !page.matches || engaged || ev.ctrlKey; };
     const twoFingers = () => { controls.enableZoom = true; };
     touch(); page.addEventListener('change', touch);
     el.addEventListener('pointerdown', engage); el.addEventListener('pointerleave', release);
@@ -146,7 +153,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
       const ready = renderer.compileAsync(scene, cam); renderer.setRenderTarget(to);
       ready.then(done, done);
     };
-    ctx.current = { warm, renderer, scene, cam, controls, explode, clip, mount, fx, stage, flames: [], soot: [], vapor: [] };
+    ctx.current = { warm, touch, renderer, scene, cam, controls, explode, clip, mount, fx, stage, flames: [], soot: [], vapor: [] };
     const mnt = newMount();
     let wispT = 0, hazeT = 0;
 
@@ -162,7 +169,8 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
       if (!w || !h || cold) return;                    // a hidden panel, or shaders on their way: keep the last buffers
       renderer.setSize(w, h, false); composer.setSize(w, h);
       renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%';
-      cam.aspect = w / h; cam.updateProjectionMatrix();
+      const c = ctx.current, shape = cam.aspect; cam.aspect = w / h; cam.updateProjectionMatrix();
+      if (c?.aim && !c.fly && Math.abs(shape - cam.aspect) > 1e-3) { const v = c.aim(); cam.position.copy(v.pos); controls.target.copy(v.target); controls.update(); }
       draw();                                          // resizing clears the canvas: fill it before the browser paints
     };
     const ro = new ResizeObserver(fit);
@@ -243,6 +251,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
       if (c.fly) {
         if (c.fly.step(dt, cam.position, controls.target)) c.fly = undefined;
       }
+      controls.dampingFactor = 1 - (1 - DAMPING) ** (dt * 60);                 // the same glide at any refresh rate
       controls.update();
       // an exploded engine is viewed from further away: the fog keeps behind it
       fog.near = Math.max(14, cam.position.distanceTo(controls.target) + 8); fog.far = fog.near + 20;
@@ -275,7 +284,7 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
     c.rig = engine.jet ? buildTurbofan3D(engine) : engine.electric ? buildMotor3D(engine) : engine.rotary ? buildRotary3D(engine, induction) : buildEngine3D(engine, cyls, induction, starter);
     c.mount.add(c.rig.root); c.stage.add(c.rig.stand.group);
     for (const m of c.rig.thermal?.hot ?? []) glow(m);
-    c.rig.setView(view);
+    c.rig.setView(view); c.rig.stand.setGrid(!clean);
     c.rig.setActive(activeCyl);
     c.explode.bind(c.rig.root, c.rig.stand.group); c.clip.bind(c.rig.root, c.rig.size, c.rig.centre);
     c.warm(c.rig);
@@ -284,30 +293,37 @@ export default function EngineViewport3D({ engine, cyls, induction, view, inspec
 
   useEffect(() => { ctx.current?.renderer.domElement.setAttribute('aria-label', `3D model of the ${engine.name}`); }, [engine]);
   useEffect(() => { ctx.current?.rig?.setView(view); }, [view]);
+  useEffect(() => { ctx.current?.touch(); ctx.current?.rig?.stand.setGrid(!clean); }, [clean]);
   useEffect(() => { ctx.current?.rig?.setActive(activeCyl); }, [activeCyl]);
 
   // camera presets fly smoothly; first build snaps to iso
   useEffect(() => {
     const c = ctx.current;
     if (!c?.rig) return;
-    const { size, centre } = c.rig, el = host.current!, aspect = el.clientWidth / Math.max(1, el.clientHeight);
+    const aim = () => {
+    const { size, centre } = c.rig!, el = host.current!, aspect = el.clientWidth / Math.max(1, el.clientHeight);
+    // the clean scene leaves space around the engine; an upright phone has none to give away
+    const fill = !clean ? 0.8 : aspect < 1 ? 0.88 : 0.62;
     const target = centre.clone(), pos = new THREE.Vector3(), dir = new THREE.Vector3();
-    const from = (x: number, y: number, z: number) => frame(c.rig!.stand.outline, centre, dir.set(x, y, z).normalize(), c.cam.fov, aspect, 0.8, pos, target);
+    const from = (x: number, y: number, z: number) => frame(c.rig!.stand.outline, centre, dir.set(x, y, z).normalize(), c.cam.fov, aspect, fill, pos, target);
     switch (camera.preset) {
       case 'front': from(0, 0.09, 1); break;
       case 'side': from(1, 0.13, 0); break;
       case 'top': from(0.0008, 1, 0.008); break;
       case 'cyl': {
         const d = Math.max(size.x, size.y, size.z) * 1.4 * Math.max(1, 1.15 / aspect);
-        c.rig.cylinderWorld(activeCyl, target);
+        c.rig!.cylinderWorld(activeCyl, target);
         pos.copy(target).add(new THREE.Vector3(d * 0.32, d * 0.12, d * 0.38));
         break;
       }
-      case 'starter': { const v = c.rig.starterView?.(); if (v) { target.copy(v.target); pos.copy(v.pos); } else from(0.75, 0.5, 0.85); break; }
-      case 'cam': { const v = c.rig.camView?.(activeCyl); if (v) { target.copy(v.target); pos.copy(v.pos); break; } }
+      case 'starter': { const v = c.rig!.starterView?.(); if (v) { target.copy(v.target); pos.copy(v.pos); } else from(0.75, 0.5, 0.85); break; }
+      case 'cam': { const v = c.rig!.camView?.(activeCyl); if (v) { target.copy(v.target); pos.copy(v.pos); break; } }
       // falls through: engines without camshafts use the iso view
       default: from(0.75, 0.5, 0.85);
     }
+    return { pos, target };
+    };
+    const { pos, target } = aim(); c.aim = aim;
     // the first engine is framed at once, and so is every move for people who prefer less motion
     if (!framed.current || matchMedia('(prefers-reduced-motion: reduce)').matches) { framed.current = true; c.fly = undefined; c.cam.position.copy(pos); c.controls.target.copy(target); return; }
     c.fly = new CameraMove(c.cam.position.clone(), c.controls.target.clone(), pos, target);

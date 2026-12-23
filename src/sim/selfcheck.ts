@@ -5,7 +5,7 @@ import { stockTorque, sweep } from './dyno.ts';
 import { fuelCut, newSimState, shiftTo, stepPhysics, tick } from './physics.ts';
 import { crankTarget, isCord, starterOf } from './starter.ts';
 import { stations } from './turbofan.ts';
-import { defaultTune } from './drivetrain.ts';
+import { canPop, defaultTune, gearboxOf, wheelRpm } from './drivetrain.ts';
 import { STOCK_LAB, accAt, camDirection, camSet, coilHeights, contactGap, events, headDims, idleLope, kinematics, liftAt, lobeOutline, minClearance, stockSet, velAt, type Pt } from './valvetrain.ts';
 import { oilFeed, oilPressure, coldSoak, warnRpm } from './thermals.ts';
 import { startEngine, stopEngine } from './cranking.ts';
@@ -69,7 +69,7 @@ for (const e of ENGINES.flatMap(x => x.eras ?? [x])) {
   check(Math.abs(d.maxNm - e.peakNm) / e.peakNm < 0.02, `${e.id} peak Nm ${d.maxNm.toFixed(0)} vs ${e.peakNm}`);
 }
 // crankpins: engines whose opposed cylinders share a throw must come out that way from the firing order
-for (const [id, want] of Object.entries({ m8114: 0, ej257: 180, '9a1': 180, vr38: 60, ls3: 0, f136: 0, voodoo: 0, huracan: 0, s85: 0, hellcat: 0, dfv: 0, p912: 0 })) {
+for (const [id, want] of Object.entries({ m8114: 0, ej257: 180, '9a1': 180, vr38: 60, '4grfse': 60, ls3: 0, f136: 0, voodoo: 0, huracan: 0, s85: 0, hellcat: 0, dfv: 0, p912: 0 })) {
   const e = ENGINES.find(x => x.id === id)!, sp = pinSplits(e, buildCylinders(e));
   check(sp.length === e.cylinders / 2 && sp.every(d => Math.abs(d - want) < 1e-6), `${id} crankpin split ${sp} (want ${want}°)`);
 }
@@ -94,6 +94,20 @@ for (const e of ENGINES) {
   const g = e.gearbox!.ratios;
   check(Math.abs(s.rpm / before - g[1] / g[0]) < 0.12, `2jz 1→2 rpm drop ${before.toFixed(0)}→${s.rpm.toFixed(0)}`);
   check(!shiftTo(s, e, 1) || s.speedMs < 20, '2jz over-rev downshift refused');
+}
+// exhaust pops: only a shift or a lift-off out of a real pull may light fuel
+for (const id of ['2jz', 'ls3', 'k20c1', '4grfse']) {
+  const e = ENGINES.find(x => x.id === id)!, cyls = buildCylinders(e), ind = { kind: e.stockInduction, boostBar: e.stockBoostBar }, tune = { ...defaultTune(e), mode: 'road' as const }, top = gearboxOf(e, tune)!.ratios.length;
+  const go = (s: ReturnType<typeof newSimState>, pedal: number, secs: number) => { let pop = 0; s.pedal = pedal; for (let t = 0; t < secs; t += 1 / 60) { tick(s, e, ind, cyls, 1 / 60, tune); if (canPop(s, e)) pop++; } return pop; };
+  const idle = newSimState(e); let armed = 0;
+  for (let g = 1; g <= top; g++) { shiftTo(idle, e, g, tune); armed += go(idle, 0, 0.5); } shiftTo(idle, e, 0, tune); armed += go(idle, 0, 0.5);
+  check(idle.shiftPop === 0 && armed === 0, `${id}: ${idle.shiftPop} pops from shifting at idle`);
+  const low = newSimState(e); low.speedMs = 8; low.gear = top - 1; armed = go(low, 0.2, 1); shiftTo(low, e, top, tune); armed += go(low, 0, 1); check(low.shiftPop === 0 && armed === 0, `${id}: pops on a gentle low-rev shift`);
+  const pull = newSimState(e); shiftTo(pull, e, 1, tune); pull.pedal = 1; for (let i = 0; i < 600 && pull.rpm < e.redline * 0.85; i++) tick(pull, e, ind, cyls, 1 / 60, tune);
+  shiftTo(pull, e, 2, tune); check(pull.shiftPop === 1, `${id}: a full-throttle upshift lost its pop`);
+  // rolling on with the foot off, still at high revs, the window has closed
+  const roll = newSimState(e); roll.gear = 2; roll.rpm = e.redline * 0.8; roll.speedMs = roll.rpm / wheelRpm(gearboxOf(e, tune)!, 2, 1); go(roll, 0, 0.3); shiftTo(roll, e, 3, tune); check(roll.shiftPop === 0 && roll.popT === 0, `${id}: coasting upshift pops without a pull before it`);
+  const lift = newSimState(e); lift.gear = 3; lift.rpm = e.redline * 0.8; lift.speedMs = lift.rpm / wheelRpm(gearboxOf(e, tune)!, 3, 1); go(lift, 1, 0.4); check(go(lift, 0, 0.5) > 0, `${id}: lift-off out of a pull may crackle`); go(lift, 0, 2); check(!canPop(lift, e), `${id}: the overrun window never closes`);
 }
 // drivetrain / ECU / dyno brake
 const run = (id: string, patch: Record<string, unknown>, secs: number, setup?: (s: ReturnType<typeof newSimState>) => void) => {

@@ -263,7 +263,9 @@ export interface SimState {
   gear: number;         // 0 = neutral (engine on the stand), 1… = in the car
   speedMs: number;      // road speed
   shiftT: number;       // seconds left in the current shift (clutch out, fuel cut)
-  shiftPop: number;     // incremented on each upshift (bang in the exhaust)
+  shiftPop: number;     // incremented on an upshift out of a pull (bang in the exhaust)
+  loadT: number;        // seconds of unbroken pull so far: throttle open above the pop speed
+  popT: number;         // seconds left in which unburnt fuel can still light, refilled by a pull; 0 = no pops at all
   clutchT: number;      // seconds left in a clutch kick
   brake: boolean;
   launch: boolean;      // 2-step holding the launch rpm right now

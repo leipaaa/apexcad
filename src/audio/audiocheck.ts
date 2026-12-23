@@ -11,7 +11,7 @@ import { EngineAudio, STARTER_CODE, engineVoice, type AudioParams } from './engi
 import type { ClipData } from './sampleEngine.ts';
 
 const FS = 48000, BLOCK = 128, G = globalThis as any;
-interface Proc { port: { onmessage(ev: { data: unknown }): void }; process(i: unknown[], o: Float32Array[][]): boolean; ang: number; v: { id: string } }
+interface Proc { port: { onmessage(ev: { data: unknown }): void }; process(i: unknown[], o: Float32Array[][]): boolean; ang: number; popEnv: Float32Array; v: { id: string } }
 let Engine!: new () => Proc;
 G.sampleRate = FS;
 G.AudioWorkletProcessor = class { port = { onmessage: null }; };
@@ -192,6 +192,41 @@ if (argv.includes('--trim')) {
     }
     const p = start(k20, params(k20, 6900, 1)); run(p, 1); const full = rms(run(p, 1).L); send(p, { revLimiterCut: 1 }); run(p, 0.2);
     check(dB(rms(run(p, 1).L) / full) < -3, 'the limiter cuts'); send(p, { shiftCut: 1 }); run(p, 0.15); const cut = dB(rms(run(p, 0.1).L) / full); check(cut < -6, `a shift cuts by only ${-cut.toFixed(1)} dB`);
+  }
+
+  // ---------------------------------------------------------------- volume, induction, load and engine braking
+  {
+    const p = start(ls3, params(ls3, 3000, 0.7)); run(p, 1); const ref = kink(run(p, 1).L), xs: Float32Array[] = [];
+    for (const d of [{ vol: 0 }, { vol: 1 }, { vol: 0.1 }, { vol: 0.6 }, { scType: 1, scLevel: 0.6 }, { scType: 3 }, { scType: 0 }, { turbo: 1, turboSpeed: 1, boostBar: 0.6 }, { turbo: 0, turboSpeed: 0, boostBar: 0 }]) { send(p, d); xs.push(run(p, 0.12).L); }
+    check(kink(join(xs)) < 2 * ref, `volume and induction changes click (${kink(join(xs)).toFixed(4)} against ${ref.toFixed(4)})`);
+    send(p, { vol: 0 }); run(p, 0.3); check(peak(run(p, 0.2).L) < 1e-4, 'volume 0 is silent');
+  }
+  { const e = get('2jz'), p = start(e, { targetRpm: 2720, throttle: 1, load: 1, vol: 0.6, lope: 0 }); check(run(p, 0.5).L.every(Number.isFinite), 'a crank angle that rounds to 720° silences the sound'); }
+  {
+    // shifting off the throttle never bangs; out of a pull it does. The loudest crackler in the catalogue, thirty shifts each way
+    const loudShift = (e: EnginePreset, rpm: number, thr: number, popOk: number) => { const p = start(e, params(e, rpm, thr, { popOk, crackleHeat: 1 })); let env = 0; run(p, 1); for (let i = 0; i < 30; i++) { send(p, { shiftCut: 1 }); for (let j = 0; j < 10; j++) { run(p, 0.026); env = Math.max(env, p.popEnv[0]); } send(p, { shiftCut: 0 }); for (let j = 0; j < 10; j++) { run(p, 0.02); env = Math.max(env, p.popEnv[0]); } } return env; };
+    const e = [...ENGINES].sort((a, b) => b.sound.crackle - a.sound.crackle)[0];
+    check(loudShift(e, e.idle, 0, 0) === 0 && loudShift(e, e.redline * 0.6, 0, 0) === 0, `${e.id}: a shift off the throttle pops`); check(loudShift(e, e.redline * 0.8, 1, 1) > 0, `${e.id}: a shift out of a pull never pops`);
+    // 4GR-FSE: injectors heard at idle only, a tall gear fills out the bottom end, and changing gear state does not click
+    const gr = get('4grfse'), v = engineVoice(gr, buildCylinders(gr)), tone = (rpm: number, thr: number, inj: number, drag = 0) => { const p = new Engine(); send(p, params(gr, rpm, thr, { drag })); send(p, { voice: { ...v, inj } }); run(p, 0.7); return spectrum(run(p, 2).L); };
+    const tick = (rpm: number, thr: number) => 10 * Math.log10(band(tone(rpm, thr, v.inj!), 5000, 9000) / band(tone(rpm, thr, 0), 5000, 9000));
+    if (argv.includes('--table')) console.log(`4grfse: injector tick adds ${tick(700, 0).toFixed(1)} dB at idle, ${tick(6000, 1).toFixed(1)} dB at 6000; tall gear ${(10 * Math.log10(band(tone(2000, 1, 0, 1), 60, 300) / band(tone(2000, 1, 0), 60, 300))).toFixed(1)} dB`);
+    check(tick(700, 0) > 2 && tick(6000, 1) < 0.7, '4grfse: the injector tick belongs to idle'); check(band(tone(2000, 1, 0, 1), 60, 300) > 1.04 * band(tone(2000, 1, 0), 60, 300), '4grfse: a tall gear adds body');
+    const p = start(gr, params(gr, 3000, 0.8)); run(p, 1); const ref = kink(run(p, 1).L), xs: Float32Array[] = []; for (const drag of [1, 0, 0.5, 0, 1]) { send(p, { drag }); xs.push(run(p, 0.1).L); } check(kink(join(xs)) < 1.6 * ref, '4grfse: gear state clicks');
+  }
+  for (const id of ['gcv160', 'k20c1', '2jz', '4grfse', 'ls3', '9a1', 'f140ga', '13brew']) {
+    const e = get(id), rpm = e.redline * 0.6, at = (thr: number) => { const p = new Engine(); send(p, params(e, rpm, thr, { boostBar: 0, turboSpeed: 0, crackleHeat: 0 })); send(p, { voice: { ...engineVoice(e, buildCylinders(e)), tick: 0 } }); run(p, 0.7); return spectrum(run(p, 2).L); };   // the gas alone; shut and half may sit close, because engine braking has a hollow note of its own
+    const shut = at(0), half = at(0.5), open = at(1), c = [shut, half, open].map(S => centroid(S.map((x, i) => (x * (i * HZ) ** 2) / ((i * HZ) ** 2 + 400 * 400))));   // by ear: the deepest bass counts little
+    if (argv.includes('--table')) console.log(`${id}: centroid ${c.map(x => x.toFixed(0)).join(' → ')} Hz with the throttle shut, half and open`);
+    check(c[2] > 1.1 * Math.max(c[0], c[1]), `${id}: load does not brighten the sound (${c.map(x => x.toFixed(0)).join(' → ')} Hz)`);
+  }
+  {
+    // lift off at speed: no click, and the sound sinks with the revs
+    const p = start(k20, params(k20, 6000, 1)); run(p, 1); const ref = kink(run(p, 1).L), xs: Float32Array[] = [];
+    for (let r = 6000; r > 1500; r -= 45) { send(p, params(k20, r, 0, { boostBar: 0, turboSpeed: 0, crackleHeat: 0 })); xs.push(run(p, 0.016).L); }
+    check(kink(join(xs)) < 1.5 * ref, `lifting off clicks (${kink(join(xs)).toFixed(4)} against ${ref.toFixed(4)})`);
+    const hollow = (r: number) => centroid(spectrum(render(k20, params(k20, r, 0, { boostBar: 0, turboSpeed: 0 }))));
+    check(hollow(2500) < 0.8 * hollow(6000), 'engine braking sinks with the revs');
   }
 
   // ---------------------------------------------------------------- the starter

@@ -26,6 +26,8 @@ export interface TestStand {
   /** Squash the rubber between the stand and the engine as posed by `mount`. */
   flex(mount: THREE.Object3D): void;
   setVisible(on: boolean): void;
+  /** Lines on the floor; without them it is a matte surface. */
+  setGrid(on: boolean): void;
   dispose(): void;
 }
 
@@ -136,15 +138,15 @@ export function buildTestStand({ engine, box, u, points, hoop }: StandSpec): Tes
   const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2, reach = Math.max(box.max.x - box.min.x, box.max.z - box.min.z, box.max.y - floorY);
   const floorMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { mid: { value: new THREE.Vector2(cx, cz) }, foot: { value: new THREE.Vector4((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2 + 0.5 * u, (z1 - z0) / 2 + 0.5 * u) }, reach: { value: reach }, cell: { value: 0.5 * u } },
+    uniforms: { mid: { value: new THREE.Vector2(cx, cz) }, foot: { value: new THREE.Vector4((x0 + x1) / 2, (z0 + z1) / 2, (x1 - x0) / 2 + 0.5 * u, (z1 - z0) / 2 + 0.5 * u) }, reach: { value: reach }, cell: { value: 0.5 * u }, lines: { value: 1 } },
     vertexShader: 'varying vec2 vP; void main() { vec4 w = modelMatrix * vec4( position, 1.0 ); vP = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: `varying vec2 vP; uniform vec2 mid; uniform vec4 foot; uniform float reach, cell;
+    fragmentShader: `varying vec2 vP; uniform vec2 mid; uniform vec4 foot; uniform float reach, cell, lines;
       // a line one pixel wide at any distance, faded before the cells get smaller than the pixels
       float grid( vec2 p ) { vec2 w = max( fwidth( p ), 1e-5 ), a = abs( fract( p - 0.5 ) - 0.5 ) / w; float m = max( w.x, w.y ); return ( 1.0 - min( min( a.x, a.y ), 1.0 ) ) * ( 1.0 - smoothstep( 0.15, 0.6, m ) ); }
       void main() {
         float r = length( vP - mid ) / reach, fade = exp( -1.6 * r * r );
         float line = max( grid( vP / cell ) * 0.35, grid( vP / ( cell * 5.0 ) ) );
-        vec3 col = vec3( 0.020, 0.026, 0.036 ) + vec3( 0.050, 0.068, 0.092 ) * line;
+        vec3 col = vec3( 0.020, 0.026, 0.036 ) + vec3( 0.050, 0.068, 0.092 ) * line * lines;
         // contact shadow: darkest under the rails, gone half a footprint away
         float c = length( max( abs( vP - foot.xy ) - foot.zw * 0.6, 0.0 ) / ( foot.zw * 0.75 ) );
         col *= 1.0 - 0.9 * ( 1.0 - smoothstep( 0.0, 1.0, c ) );
@@ -161,6 +163,7 @@ export function buildTestStand({ engine, box, u, points, hoop }: StandSpec): Tes
   const v = new THREE.Vector3();
   return {
     group, brackets, floorY, outline: [...cloud, ...[x0, x1].flatMap(x => [z0, z1].flatMap(z => [x, floorY, z]))],
+    setGrid(on) { floorMat.uniforms.lines.value = on ? 1 : 0; },
     flex(mount) {
       for (const { mesh, top, y0 } of pads) {
         mount.updateMatrix(); v.copy(top).applyMatrix4(mount.matrix);

@@ -63,7 +63,7 @@ class Shaper { // three bands that sum back to the input: warm low end, asymmetr
 }
 doubles(Shaper, ['lo', 'mid', 'x', 'drive', 'y']);
 
-const at = (t, i) => { const k = i | 0; return t[k] + (t[k + 1] - t[k]) * (i - k); };   // 721-entry table, 1° steps
+const at = (t, i) => { const k = Math.min(719, i | 0); return t[k] + (t[k + 1] - t[k]) * (i - k); };   // 721-entry table, 1° steps; an angle a hair below 0 wraps to exactly 720
 const wrap720 = (a) => { a %= 720; return a < 0 ? a + 720 : a; };
 // soft ceiling at 0.9: the dyno-bay reflections still have to fit on top
 const limit = (x) => { const a = Math.abs(x); return a < 0.6 ? x : Math.sign(x) * (0.6 + 0.3 * Math.tanh((a - 0.6) / 0.3)); };
@@ -74,7 +74,7 @@ const SILENT = { // the voice before the first engine arrives; also the default 
   id: '', electric: 0, n: 0, firing: [], sides: [], gains: [], delays: [], long: [], twoBanks: 0, dual: 0,
   ex: null, exHi: null, in: null, vol: null, aRef: 1, volRef: 1, flow: 1, flowHi: 1, cylCc: 500, redline: 7000, idle: 800, exAdv: 0, inAdv: 0, diesel: 0, twoStroke: 0, pipeRpm: 0,
   pingHz: 6000, pipeMs: [2, 2], muffler: 1400, rasp: 0, body: 160, formants: [350, 1500], drive: 0.4, intake: 0.3, skew: 0,
-  whistle: 0.5, crackle: 0, lope: 0, lopeGain: 1, noise: 0.4, steep: 0.3, helmHz: 90, pipeDia: 60, tick: 0, gearTeeth: 0, gearWhine: 0, metal: 0, metalHz: 3000,
+  whistle: 0.5, crackle: 0, lope: 0, lopeGain: 1, noise: 0.4, steep: 0.3, helmHz: 90, pipeDia: 60, tick: 0, inj: 0, boom: 0, shiftBang: 1, gearTeeth: 0, gearWhine: 0, metal: 0, metalHz: 3000,
   vgt: 0, orders: [], trim: 1, polePairs: 3, slots: 36, finalRatio: 9, lowRatio: 1, maxRpm: 16000, soundModes: 0,
   stClunk: 130, stTeeth: 118, stLow: 0.5, stZing: 0.5, stRace: 0, stCatch: 0, stRotary: 0, jet: 0, blades: 22, n1Hz: 45, n2Hz: 137, n3Hz: 210,
 };
@@ -85,6 +85,11 @@ const D8 = fade(0.008), D45 = fade(0.045), D70 = fade(0.07), D150 = fade(0.15), 
 // synthesized cabin-sound partials of the EV profiles: ratio to the root, level in Comfort, level in Sport
 const EV_RATIO = [0.5, 1, 1.5, 2, 2.5, 3, 4, 6], EV_COMFORT = [0, 1, 0.5, 0.32, 0, 0.12, 0.04, 0], EV_SPORT = [0.75, 1, 0.7, 0.55, 0.4, 0.38, 0.28, 0.16];
 
+// ---- load, to taste: what is left above LOAD_HZ with the throttle shut (1 = as bright as at full load); full load itself is untouched, so the loudness trims hold
+const LOAD_HZ = 380, LOAD_DARK = 0.22, K_LOAD = 1 - Math.exp(-TAU * LOAD_HZ / FS);
+// ---- engine braking, to taste: how far the muffler's low-pass shuts, where the hollow band sits at standstill and at redline (Hz), its level, and how fast it comes and goes
+const BRAKE_SHUT = 0.45, BRAKE_LO = 110, BRAKE_HI = 480, BRAKE_GAIN = 0.3, BRAKE_IN = 1 / (FS * 0.09), BRAKE_OUT = 1 / (FS * 0.04);
+
 class EngineProc extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -92,7 +97,7 @@ class EngineProc extends AudioWorkletProcessor {
     this.p = { // per frame, host → worklet
       targetRpm: 0, theta: 0, throttle: 0, load: 0, boostBar: 0, turbo: 0, turboSpeed: 0, revLimiterCut: 0, exhaustMode: 0,
       uelEnabled: 0, scType: 0, scLevel: 0, vtec: 0, vol: 0.6, bov: 0, bovMode: 0, regen: 0, torque: 0, knock: 0,
-      shiftCut: 0, shiftPop: 0, crackleHeat: 0.5, lambda: 1, lope: undefined, exAdv: undefined, inAdv: undefined, evMode: 0, evLock: 1, starter: 0, burn: 1,
+      shiftCut: 0, shiftPop: 0, popOk: 0, drag: 0, crackleHeat: 0.5, lambda: 1, lope: undefined, exAdv: undefined, inAdv: undefined, evMode: 0, evLock: 1, starter: 0, burn: 1,
       stKind: 1, pinion: 1, cord: 0, n1: 0, n2: 0, n3: 0, sav: 0, duct: 0, lit: 0,
     };
     this.v = SILENT; this.nextV = null;
@@ -105,10 +110,10 @@ class EngineProc extends AudioWorkletProcessor {
     const pair = () => [new SVF(), new SVF()];
     this.radX = new Float64Array(2); this.mean = new Float64Array(2); this.powU = new Float64Array(2); this.powR = new Float64Array(2);
     this.jet = pair(); this.jetLp = pair(); this.muf = pair(); this.muf2 = pair(); this.helm = pair();
-    this.f1 = pair(); this.f2 = pair(); this.raspF = pair(); this.metalF = pair(); this.shape = [new Shaper(), new Shaper()];
+    this.f1 = pair(); this.f2 = pair(); this.raspF = pair(); this.metalF = pair(); this.shape = [new Shaper(), new Shaper()]; this.brakeF = pair(); this.warm = new Float64Array(2);
     this.pink = new Float32Array(3); this.bodyF = new SVF(); this.airbox = new SVF(); this.howl = new SVF();
     this.whineF = new SVF(); this.rushF = new SVF(); this.bovF = new SVF(); this.flutF = new SVF(); this.scF = new SVF();
-    this.popEnv = new Float32Array(2); this.thumpF = new SVF(); this.pingF = new SVF(); this.clatF = new SVF(); this.tickF = new SVF();
+    this.popEnv = new Float32Array(2); this.thumpF = new SVF(); this.pingF = new SVF(); this.clatF = new SVF(); this.tickF = new SVF(); this.injF = new SVF();
     this.evF = new Float64Array(20); this.evPh = new Float64Array(20); this.evY = new Float64Array(20); this.road = new SVF();   // electric: oscillator pitch, phase, output
     this.sf = Array.from({ length: 5 }, () => new SVF()); this.jf = Array.from({ length: 12 }, () => new SVF());             // starters; turbofan
     // one turn of the fan's shock pattern: 22 sawteeth, each a little different, so every shaft order sounds and not just the blades
@@ -151,7 +156,7 @@ class EngineProc extends AudioWorkletProcessor {
       if (d.bov > this.lastBov) { if (this.p.bovMode) { this.flutEnv = 1; this.flutPh = 0; } else this.bovEnv = 1; }
       this.lastBov = d.bov;
     }
-    if (d.shiftPop !== undefined) { if (d.shiftPop > this.lastShiftPop) this.bang(1.4); this.lastShiftPop = d.shiftPop; }
+    if (d.shiftPop !== undefined) { if (d.shiftPop > this.lastShiftPop) this.bang(1.4 * this.v.shiftBang); this.lastShiftPop = d.shiftPop; }
     // phase lock to the visual crank. Frame-time jitter is worth more degrees the faster it turns, so the pull fades with rpm
     if (d.theta !== undefined && this.rpmS > 1) {
       const diff = ((d.theta - this.ang + 1080) % 720) - 360;
@@ -178,11 +183,12 @@ class EngineProc extends AudioWorkletProcessor {
       for (let i = 0; i < 2048; i++) { const t = (i / 2048) * q; while (t >= cut[x + 1]) x++; this.saw[i] = amp[x] * (1 - (2 * (t - cut[x])) / (cut[x + 1] - cut[x])); }
       this.saw[2048] = this.saw[0];
     }
-    this.bodyF.clear(); this.airbox.clear(); this.howl.clear();
+    this.bodyF.clear(); this.airbox.clear(); this.howl.clear(); for (const f of this.brakeF) f.clear(); this.warm.fill(0);
+    this.brakeS = 0; this.turbS = p.turbo; this.scK = p.scType; this.scS = p.scType ? 1 : 0;
     this.rpmS = p.targetRpm; this.loadS = p.load; this.thrS = p.throttle; this.boostS = p.boostBar; this.tspS = p.turboSpeed; this.lockS = p.evLock;
     this.exAdvS = p.exAdv === undefined ? v.exAdv : p.exAdv; this.inAdvS = p.inAdv === undefined ? v.inAdv : p.inAdv;
     this.breath = p.vtec && v.exHi ? v.flowHi : v.flow;
-    this.torqueS = this.swell = this.overrun = this.thump = this.ping = this.clat = this.tick = this.bovEnv = this.flutEnv = 0;
+    this.torqueS = this.swell = this.overrun = this.thump = this.ping = this.clat = this.tick = this.inj = this.bovEnv = this.flutEnv = 0;
     this.sportS = p.evMode === 1 ? 1 : 0; this.evG = v.soundModes && p.evMode === 2 ? 0 : 1;
   }
 
@@ -202,7 +208,8 @@ class EngineProc extends AudioWorkletProcessor {
         if (p.stKind === 3 && Math.random() < 0.45) this.popEnv[0] = this.popEnv[1] = 0.05 + 0.1 * Math.random();   // wet sputter
         if (v.diesel) this.clat = Math.max(this.clat, 0.3);
       }
-      if (p.load > 0 && Math.random() < 0.12 * v.crackle * (0.5 + p.crackleHeat)) this.bang(0.5 + Math.random() * 0.5); // unburnt fuel lights
+      // unburnt fuel lights at the limiter, or in a shift out of a pull. The host opens popOk only above the pop speed and shortly after real load
+      if (p.load > 0 && (p.revLimiterCut || p.popOk) && Math.random() < 0.12 * v.crackle * (0.5 + p.crackleHeat)) this.bang(0.5 + Math.random() * 0.5);
       return;
     }
     let g = v.gains[k] * (1 + rnd() * (0.05 + 0.03 * idleness));                           // cycle-to-cycle variation
@@ -211,7 +218,8 @@ class EngineProc extends AudioWorkletProcessor {
     g *= 1 + (p.burn - 1) * idleness;                                                        // the same strong and weak cycles that make the revs hunt
     this.energy[k] = g; this.jit[k] = rnd() * 0.8 * idleness;
     // overrun: the first second after lifting off from high rpm lights fuel in the pipe, a few times a second
-    if (this.thrS < 0.08 && this.rpmS > Math.max(2500, v.idle * 1.8)
+    if (v.inj) this.inj = 0.7 + 0.3 * Math.random();                                         // the injector of this cylinder clicks
+    if (p.popOk && this.thrS < 0.08
       && Math.random() < 16 * v.crackle * this.overrun * (0.4 + p.crackleHeat) * (p.lambda < 0.95 ? 1.6 : 1) * 120 / (v.n * this.rpmS)) this.bang(0.5 + Math.random() * 0.7);
     if (p.knock > 0 && Math.random() < p.knock) this.ping = Math.max(this.ping, 0.6 + 0.4 * p.knock);
     if (v.diesel) this.clat = Math.max(this.clat, 0.6 + 0.4 * idleness);
@@ -264,12 +272,16 @@ class EngineProc extends AudioWorkletProcessor {
     // ---- exhaust mode morph: 0 stock (long, damped) → 1 sport → 2 straight (short, bright, ringing)
     const m = this.modeS, m1 = Math.min(1, m), m2 = Math.max(0, m - 1);
     const tailMs = (7.5 - 3 * m1 - 1.9 * m2) * (v.twoStroke ? 1.6 : 1), tailFb = -(0.32 + 0.18 * m1 + 0.22 * m2), tailDamp = Math.min(0.95, 0.25 + 0.25 * m1 + 0.4 * m2);
-    const mufHz = v.muffler * (1.15 + 0.5 * m1 + 0.75 * m2) * (p.turbo ? 0.85 : 1) * (0.7 + 0.6 * load) * this.breath, fTrack = 0.88 + 0.24 * rpmA;
+    const mufHz = v.muffler * (1.15 + 0.5 * m1 + 0.75 * m2) * (1 - 0.15 * this.turbS) * (0.7 + 0.6 * load) * this.breath * (1 - BRAKE_SHUT * this.brakeS * (1 - Math.min(1, this.popEnv[0] * 2))), fTrack = 0.88 + 0.24 * rpmA;
+    // engine braking: throttle shut with the wheels or the flywheel still driving the crank. The top end closes and a hollow band sinks with the revs
+    const revs = Math.max(0, Math.min(1, (rpm / v.idle - 1.3) / 1.2)), brakeTo = p.load > 0 && !v.diesel ? revs * Math.max(0, 1 - this.thrS * 8) : 0;
+    this.brakeS += (brakeTo - this.brakeS) * (brakeTo > this.brakeS ? BRAKE_IN : BRAKE_OUT);
+    const brake = this.brakeS, brakeHz = BRAKE_LO + (BRAKE_HI - BRAKE_LO) * rpmF;
     const alpha = 1 - (1 - Math.max(0.88, Math.min(0.96, 0.915 + 0.018 * m - (v.pipeDia - 60) * 0.0006))) * 48000 / FS;
     const jetHz = Math.min(2200, 90000 / v.pipeDia) * (0.7 + 0.5 * rpmF), jetUnit = 1.25 * Math.sqrt(FS / jetHz), kP = 5 / FS, keep = v.dual ? 0.72 : 0.5;
     for (let s = 0; s < 2; s++) {
       const c = this.coll[s]; c.target = Math.max(8, v.pipeMs[s] * msS); c.fb = -0.5; c.damp = 0.35 + 0.4 * Math.min(1, v.muffler / 4000);
-      c.x = (s ? b1 : b0) * syn * (p.turbo ? 0.7 : 1) + this.popEnv[s] * w * 0.9; this.popEnv[s] *= 0.9965; c.run();
+      c.x = (s ? b1 : b0) * syn * (1 - 0.3 * this.turbS) + this.popEnv[s] * w * 0.9; this.popEnv[s] *= 0.9965; c.run();
     }
     const c0 = this.coll[0].y, c1 = this.coll[1].y;
     let e0 = 0, e1 = 0;
@@ -291,9 +303,13 @@ class EngineProc extends AudioWorkletProcessor {
       this.helm[s].x = y; this.helm[s].fc = v.helmHz * (1 + 0.15 * m); this.helm[s].q = 0.5; this.helm[s].run();
       this.f1[s].x = y; this.f1[s].fc = v.formants[0] * fk; this.f1[s].q = 0.3; this.f1[s].run(); this.f2[s].x = rad; this.f2[s].fc = v.formants[1] * fk; this.f2[s].q = 0.4; this.f2[s].run();
       this.raspF[s].x = rad; this.raspF[s].fc = 1800 + 1600 * v.rasp; this.raspF[s].q = 0.7; this.raspF[s].run(); this.metalF[s].x = rad; this.metalF[s].fc = v.metalHz; this.metalF[s].q = 0.07; this.metalF[s].run();
+      this.brakeF[s].x = y; this.brakeF[s].fc = brakeHz * (s ? 1.06 : 1); this.brakeF[s].q = 0.22; this.brakeF[s].run();
       const o = mu * (1 + 1.5 * (1 - rpmF) ** 2) + this.helm[s].bp * (0.22 - 0.06 * m) + this.f1[s].bp * 0.3 + this.f2[s].bp * 0.3 * (0.4 + load)
-        + this.raspF[s].bp * v.rasp * (0.12 + 0.14 * m) * (0.3 + load) + this.metalF[s].bp * v.metal * 0.16;
-      if (s) e1 = o; else e0 = o;
+        + this.raspF[s].bp * v.rasp * (0.12 + 0.14 * m) * (0.3 + load) + this.metalF[s].bp * v.metal * 0.16 + this.brakeF[s].bp * BRAKE_GAIN * brake;
+      // light throttle is round and warm; opening up lets the grit through. Pops keep their crack
+      const open = Math.min(1, load + this.popEnv[s]), air = LOAD_DARK + (1 - LOAD_DARK) * open;
+      this.warm[s] += (o - this.warm[s]) * K_LOAD; const toned = this.warm[s] + (o - this.warm[s]) * air;
+      if (s) e1 = toned; else e0 = toned;
     }
     // ---- crank-order body bank: harmonics locked to the crank, loudest where the block resonates
     let bank = 0;
@@ -305,10 +321,12 @@ class EngineProc extends AudioWorkletProcessor {
     // ---- intake: the pistons' own suction through the intake lobes, opening up past half throttle
     const suction = suck * FS / (v.cylCc * v.redline * 0.0524 * Math.sqrt(nc)), wide = 1 / (1 + Math.exp(-(this.thrS - 0.5) * 14));
     this.airbox.x = suction * (1 + 0.12 * w); this.airbox.fc = 85 + rpm * 0.045; this.airbox.q = 0.25; this.airbox.run(); this.howl.x = suction * (1 + 0.22 * w); this.howl.fc = 220 + rpm * 0.12; this.howl.q = 0.2; this.howl.run();
-    const intake = (this.airbox.bp * 0.3 + this.howl.bp * 0.5) * v.intake * (0.12 + 0.88 * wide) * (p.turbo ? 0.5 : 1);
+    const intake = (this.airbox.bp * 0.3 + this.howl.bp * 0.5) * v.intake * (0.12 + 0.88 * wide) * (1 - 0.5 * this.turbS);
     // ---- valve seating ticks, and gear-driven cams: tooth-mesh whine with the wobble of a slightly eccentric gear
     this.tickF.x = w * this.tick; this.tickF.fc = 4300; this.tickF.q = 0.35; this.tickF.run(); this.tick *= 0.985;
-    let mech = this.tickF.bp * v.tick * 0.1 * (0.5 + 0.5 * rpmF);
+    let mech = this.tickF.bp * v.tick * 0.1 * (0.5 + 0.5 * rpmF) * (1 - 0.65 * revs * (1 - load));   // heard at idle, but must not outshine a closed throttle at speed
+    // direct injection: a dry, fine tick from every injector, clear at idle and buried by the gas as soon as the engine works
+    if (v.inj) { this.injF.x = w * this.inj; this.injF.fc = 6800; this.injF.q = 0.3; this.injF.run(); this.inj *= 0.965; mech += this.injF.bp * v.inj * 0.1 * (1 - rpmF) ** 3 * (1 - 0.8 * load); }
     if (v.gearWhine) {
       const g = ang * DEG * v.gearTeeth;
       mech += (Math.sin(g + 0.5 * Math.sin(ang * DEG)) + 0.5 * Math.sin(2 * g) + 0.22 * Math.sin(3 * g)) * v.gearWhine * 0.04 * (0.15 + rpmF) * (1 + 0.35 * Math.sin(ang * DEG * 0.5));
@@ -316,18 +334,22 @@ class EngineProc extends AudioWorkletProcessor {
     this.clatF.x = w * this.clat; this.clatF.fc = 2600; this.clatF.q = 0.25; this.clatF.run(); this.clat *= 0.992;
     mech += this.clatF.bp * 0.3 * (1 - 0.5 * load);
     // ---- supercharger: 1 Roots gear whine, 2 centrifugal impeller, 3 twin-screw lobe passing (3 lobes at 2.36 × crank)
-    if (p.scType && rpm > 1) {
-      const ph = this.scPh = (this.scPh + TAU * (rpm / 60) * (p.scType === 1 ? 14 : p.scType === 2 ? 26 : 7.08) / FS) % (TAU * 1000);
-      const a = 0.03 * Math.min(1, rpm / 2000) * (0.3 + load) * (0.6 + 0.6 * p.scLevel);
-      if (p.scType === 3) {
+    if (p.scType !== this.scK) { this.scS -= 1 / (0.03 * FS); if (this.scS <= 0) { this.scS = 0; this.scK = p.scType; } } else if (this.scK && this.scS < 1) this.scS = Math.min(1, this.scS + 1 / (0.03 * FS));
+    const sc = this.scK;
+    if (sc && rpm > 1) {
+      const ph = this.scPh = (this.scPh + TAU * (rpm / 60) * (sc === 1 ? 14 : sc === 2 ? 26 : 7.08) / FS) % (TAU * 1000);
+      const a = 0.03 * Math.min(1, rpm / 2000) * (0.3 + load) * (0.6 + 0.6 * p.scLevel) * this.scS;
+      if (sc === 3) {
         this.scF.x = pink; this.scF.fc = 900 + 2200 * rpmF; this.scF.q = 0.4; this.scF.run();
         mech += (Math.sin(ph) + 0.75 * Math.sin(2 * ph + 0.4) + 0.5 * Math.sin(3 * ph) + 0.35 * Math.sin(5 * ph) + this.scF.bp * 0.5) * a * (0.6 + 1.1 * rpmF);
-      } else mech += p.scType === 1 ? (Math.sin(ph) + 0.45 * Math.sin(ph * 2.003)) * a : (Math.sin(ph) * (0.4 + 0.6 * rpmA) + 0.2 * Math.sin(ph * 3.01)) * a * 1.1;
+      } else mech += sc === 1 ? (Math.sin(ph) + 0.45 * Math.sin(ph * 2.003)) * a : (Math.sin(ph) * (0.4 + 0.6 * rpmA) + 0.2 * Math.sin(ph * 3.01)) * a * 1.1;
     }
     this.layers();
     // a real idle sits ~25 dB under full load; a loudspeaker at a steady volume wants about half of that
     const lift = 1 + 2.4 * (1 - rpmF) ** 2 * (1 - 0.6 * load);
-    const common = (bank * 0.09 * (0.25 + 0.75 * load) * this.fireG + this.bodyF.bp * 0.1 * Math.min(1, v.trim) * lift + intake * v.trim + mech) * syn + this.fx;
+    // in gear the car leans on the engine: a tall gear at the same throttle fills out the body and the airbox
+    const lug = 1 + v.boom * this.dragS * load;
+    const common = (bank * lug * 0.09 * (0.25 + 0.75 * load) * this.fireG + this.bodyF.bp * 0.1 * Math.min(1, v.trim) * lift * lug + intake * (0.5 + 0.5 * lug) * v.trim + mech) * syn + this.fx;
     const spread = v.twoBanks ? 0.64 : 0.5, tr = v.trim * 0.5 * lift * (1 + 0.22 * m) * Math.sqrt(this.breath);
     this.l = (e0 * spread + e1 * (1 - spread)) * tr + common;
     this.r = (e1 * spread + e0 * (1 - spread)) * tr + common;
@@ -338,7 +360,7 @@ class EngineProc extends AudioWorkletProcessor {
     const w = this.w, pink = this.pinkN, p = this.p, v = this.v;
     let o = 0;
     // a variable-geometry turbo keeps its vanes closed at low flow, so it already whistles off boost
-    const spin = p.turbo ? Math.max(this.tspS, v.vgt * Math.min(0.45, this.rpmS / 5000)) : 0;
+    const spin = Math.max(this.tspS, v.vgt * Math.min(0.45, this.rpmS / 5000) * this.turbS);
     if (spin > 0.01) {
       const f = 1400 + 6800 * spin, a = Math.min(1, spin * 1.3) * v.whistle;
       this.turboPh = (this.turboPh + TAU * f / FS) % TAU;
@@ -526,7 +548,9 @@ class EngineProc extends AudioWorkletProcessor {
       this.loadS += (p.load - this.loadS) * 0.002;
       this.thrS += (p.throttle - this.thrS) * 0.003;
       this.boostS += (p.boostBar - this.boostS) * 0.0004;
-      this.tspS += (p.turboSpeed - this.tspS) * 0.0006;
+      this.tspS += (p.turboSpeed - this.tspS) * 0.0006; this.turbS += (p.turbo - this.turbS) * 0.0006;
+      this.dragS += (p.drag - this.dragS) * 0.0004;                                           // ~50 ms, so a shift glides
+      this.volS += (p.vol - this.volS) * 0.001;                                               // ~20 ms: no zipper noise from the volume slider
       this.modeS += (p.exhaustMode - this.modeS) * 0.0002;
       this.uelS += ((p.uelEnabled ? 1 : 0) - this.uelS) * 0.0002;
       this.exAdvS += ((p.exAdv === undefined ? v.exAdv : p.exAdv) - this.exAdvS) * 0.001;
@@ -542,7 +566,7 @@ class EngineProc extends AudioWorkletProcessor {
       if (v.jet) this.turbine(); else if (v.electric) this.electric(); else this.combustion();
       const drive = v.electric || v.jet ? 0.4 : (0.8 + 2.2 * v.drive) * (0.6 + 0.8 * this.loadS) * (1 + 0.25 * this.modeS);
       if (this.clips && this.srcS > 1e-4) this.clip(); else this.rec = 0;
-      const rec = this.rec * this.clipG * this.srcS, gain = p.vol * 1.6 * this.g;
+      const rec = this.rec * this.clipG * this.srcS, gain = this.volS * 1.6 * this.g;
       const a = this.shape[0], b = this.shape[1];
       a.x = this.l; a.drive = drive; a.run(); L[i] = limit((a.y + rec) * gain);
       b.x = this.r; b.drive = drive; b.run(); R[i] = limit((b.y + rec) * gain);
@@ -553,10 +577,10 @@ class EngineProc extends AudioWorkletProcessor {
 
 doubles(EngineProc, [
   'g', 'ang', 'angErr', 'rpmS', 'loadS', 'thrS', 'boostS', 'tspS', 'modeS', 'uelS', 'exAdvS', 'inAdvS', 'fireG', 'fireT', 'overrun',
-  'turboPh', 'bovEnv', 'lastBov', 'flutEnv', 'flutPh', 'scPh', 'thump', 'lastShiftPop', 'ping', 'clat', 'tick', 'torqueS', 'swell',
+  'turboPh', 'bovEnv', 'lastBov', 'flutEnv', 'flutPh', 'scPh', 'thump', 'lastShiftPop', 'ping', 'clat', 'tick', 'inj', 'dragS', 'torqueS', 'swell',
   'stG', 'breath', 'sportS', 'evG', 'lockS', 'lfo', 'srcS', 'clipG', 'tilt', 'w', 'pinkN', 'syn', 'fx', 'rec', 'l', 'r',
   'clunk', 'clunkPh', 'click', 'motHz', 'motPh', 'cordS', 'cordV', 'zipPh', 'tock', 'glug', 'glugPh', 'buzz', 'chirp', 'chirpPh', 'whir', 'whirHz', 'whirPh', 'contT', 'lastStart', 'stO',
-  'n1S', 'n2S', 'n3S', 'ductS', 'litS', 'a1', 'a2', 'a3', 'atsPh', 'whoomp', 'whA', 'cutHiss',
+  'volS', 'brakeS', 'turbS', 'scK', 'scS', 'n1S', 'n2S', 'n3S', 'ductS', 'litS', 'a1', 'a2', 'a3', 'atsPh', 'whoomp', 'whA', 'cutHiss',
 ]);
 
 registerProcessor('engine-v3', EngineProc);
